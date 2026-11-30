@@ -6,24 +6,13 @@
  * Security still applies: it reads only the caller's usage and can only add to it. The
  * OpenAI key is read from the environment, used as a request header, and never echoed.
  *
- *   200 { results, usage, usd, model }
+ *   200 { results, usd, model }
  *   400 bad request · 401 not signed in · 402 daily limit reached
  *   429 OpenAI is rate limiting (retry) · 502 OpenAI failed · 500 not configured
  */
 
-import {
-  BadRequest,
-  combine,
-  costUsd,
-  decisionsBody,
-  MODEL_LABEL,
-  parseRequest,
-  readDecisions,
-  readSummaries,
-  summaryBody,
-  usageOf,
-  type Usage,
-} from './decide';
+import { BadRequest, MODEL_LABEL, parseRequest } from './decide';
+import { fileOne, inParallel, type Call } from './file-one';
 import { callerOf, capReached, error, openai, recordUsage, spentToday } from '../_shared/server';
 
 export interface Env {
@@ -54,29 +43,16 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     return error(402, capReached(env.capUsd));
   }
 
-  // Both calls are billed whether or not the other succeeds, so a batch fails only when
-  // neither answered; one answering is still a usable result.
-  const [decisions, summaries] = await Promise.all([
-    openai('decisions', decisionsBody(body), env.openaiKey),
-    openai('responses', summaryBody(body), env.openaiKey),
-  ]);
-  const usage = { decisions: usageOf(decisions.reply), summary: usageOf(summaries.reply) };
-  const usd = costUsd(usage.decisions, usage.summary);
+  // Each post alone, as `sort` files them (see file-one.ts).
+  const call: Call = (endpoint, b) => openai(endpoint, b, env.openaiKey);
+  const filings = await inParallel(body.posts, 8, (p) => fileOne(p.text, body.image, call));
+  const usd = filings.reduce((sum, f) => sum + f.usd, 0);
   if (usd > 0) await recordUsage(env.supabaseUrl, caller, usd, body.posts.length);
 
-  if (!decisions.reply && !summaries.reply) {
-    const status = decisions.status === 429 || summaries.status === 429 ? 429 : 502;
+  const results = filings.flatMap((f, i) => (f.judged ? [{ ...f.judged.result, id: body.posts[i]!.id }] : []));
+  if (!results.length) {
+    const status = filings.some((f) => f.busy) ? 429 : 502;
     return error(status, status === 429 ? 'OpenAI is busy. Retrying shortly.' : 'OpenAI did not answer.');
   }
-
-  return Response.json({
-    results: combine(body, readDecisions(decisions.reply), readSummaries(summaries.reply)),
-    usage: total(usage.decisions, usage.summary),
-    usd,
-    model: MODEL_LABEL,
-  });
-}
-
-function total(a: Usage, b: Usage): Usage {
-  return { inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens };
+  return Response.json({ results, usd, model: MODEL_LABEL });
 }

@@ -40,6 +40,10 @@ type Phase =
       unreadable: number;
       /** Posts the server tried and could not organise; recorded on each post with the reason. */
       failed: number;
+      /** Filed with no category: waiting for the user in Needs a category. */
+      unsure: number;
+      /** Filed under a second category too. */
+      twoCategories: number;
       usd: number;
       stopped: string | null;
     };
@@ -95,6 +99,7 @@ export function SortPanel({
   quiet,
   onSorted,
   onTriage,
+  onShowFailed,
 }: {
   ref?: Ref<SortPanelHandle>;
   facets: Facets;
@@ -105,6 +110,8 @@ export function SortPanel({
   onSorted: () => void;
   /** Opens the one-post-at-a-time view for posts that need a category. */
   onTriage: () => void;
+  /** Shows the posts that couldn't be organised. */
+  onShowFailed: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [error, setError] = useState<string | null>(null);
@@ -120,7 +127,7 @@ export function SortPanel({
     setPhase({ kind: 'quoting', run });
     try {
       const list = await listFor(run);
-      if (list.length === 0) return setPhase({ kind: 'finished', run, done: 0, unreadable: 0, failed: 0, usd: 0, stopped: null });
+      if (list.length === 0) return setPhase({ kind: 'finished', run, done: 0, unreadable: 0, failed: 0, unsure: 0, twoCategories: 0, usd: 0, stopped: null });
       setPhase({ kind: 'confirm', run, posts: list });
     } catch (e) {
       setPhase({ kind: 'idle' });
@@ -151,35 +158,59 @@ export function SortPanel({
       }
     }
 
-    for (const batch of sortBatches(list)) {
-      if (controller.signal.aborted) {
-        stopped = 'Stopped.';
-        break;
-      }
-      try {
-        const reply = await sendWithRetry(batch, controller.signal, { suggest: run === 'suggest', againBefore });
-        finished += run === 'suggest' ? reply.suggested : Math.max(reply.sorted, reply.embedded, reply.transcribed);
-        unreadable += reply.unreadable.length;
-        failed += reply.failed.filter((s) => !reply.unreadable.includes(s)).length;
-        spent += reply.usd;
-      } catch (e) {
-        if (controller.signal.aborted) {
-          stopped = 'Stopped.';
-          break;
+    let unsure = 0;
+    let twoCategories = 0;
+    const options = { suggest: run === 'suggest', againBefore };
+
+    // Sends batches two at a time. Returns the posts that failed, for one more pass.
+    const pass = async (batches: string[][], countProgress: boolean): Promise<string[]> => {
+      const failedHere: string[] = [];
+      let next = 0;
+      const lane = async () => {
+        while (next < batches.length && stopped === null) {
+          const batch = batches[next++]!;
+          if (controller.signal.aborted) {
+            stopped = 'Stopped.';
+            return;
+          }
+          try {
+            const reply = await sendWithRetry(batch, controller.signal, options);
+            finished += run === 'suggest' ? reply.suggested : Math.max(reply.sorted, reply.embedded, reply.transcribed);
+            unsure += reply.unsure;
+            twoCategories += reply.twoCategories;
+            unreadable += reply.unreadable.length;
+            failedHere.push(...reply.failed.filter((s) => !reply.unreadable.includes(s)));
+            spent += reply.usd;
+          } catch (e) {
+            if (controller.signal.aborted) {
+              stopped = 'Stopped.';
+              return;
+            }
+            // A refusal (sign in, daily limit) ends the run; anything else fails only this batch.
+            if (!isTransient(e)) {
+              stopped = (e as Error).message;
+              return;
+            }
+            failedHere.push(...batch);
+          }
+          if (countProgress) {
+            done += batch.length;
+            setPhase({ kind: 'running', run, done, total: list.length });
+          }
         }
-        // One batch the server could not finish does not end the run: its posts are counted
-        // as failed and the next batch goes on. A refusal (sign in, daily limit) ends it.
-        if (!isTransient(e)) {
-          stopped = (e as Error).message;
-          break;
-        }
-        failed += batch.length;
-      }
-      done += batch.length;
-      setPhase({ kind: 'running', run, done, total: list.length });
-    }
+      };
+      await Promise.all([lane(), lane()]);
+      return failedHere;
+    };
+
+    const firstFailures = await pass(sortBatches(list), true);
+    // One more go for whatever failed, one post per request, so nothing is left behind
+    // quietly. A post filed by the first pass is never billed again.
+    const retry = stopped === null && firstFailures.length ? await pass(firstFailures.map((s) => [s]), false) : firstFailures;
+    failed = retry.length;
+
     stop.current = null;
-    setPhase({ kind: 'finished', run, done: finished, unreadable, failed, usd: spent, stopped });
+    setPhase({ kind: 'finished', run, done: finished, unreadable, failed, unsure, twoCategories, usd: spent, stopped });
     // Failures are recorded on the posts too, so the counts change even when nothing was done.
     if (finished > 0 || failed > 0 || unreadable > 0) onSorted();
   }
@@ -234,8 +265,11 @@ export function SortPanel({
                 )}
                 {offers.failed && (
                   <p>
-                    <span className="font-medium text-foreground">{posts(facets.failed)} couldn’t be organised.</span> Open one to see why,
-                    or{' '}
+                    <span className="font-medium text-foreground">⚠️ {posts(facets.failed)} couldn’t be organised.</span>{' '}
+                    <button type="button" onClick={onShowFailed} className="font-medium text-foreground underline underline-offset-2">
+                      See {facets.failed === 1 ? 'it' : 'them'}
+                    </button>
+                    , or put {facets.failed === 1 ? 'it' : 'them'} back in the next run:{' '}
                     <button type="button" onClick={() => void retry()} className="font-medium text-foreground underline underline-offset-2">
                       try again
                     </button>
@@ -245,7 +279,7 @@ export function SortPanel({
                 {offers.unsure && (
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p>
-                      <span className="font-medium text-foreground">{posts(unsure)} need a category.</span> The AI wasn’t sure enough to file
+                      <span className="font-medium text-foreground">{posts(unsure)} {unsure === 1 ? 'needs' : 'need'} a category.</span> The AI wasn’t sure enough to file
                       them. Choose for each in a few presses, or ask the AI to read them all again.
                     </p>
                     <div className="flex gap-2">
@@ -302,28 +336,69 @@ export function SortPanel({
               </div>
             )}
 
-            {phase.kind === 'finished' && (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p>
-                  <span className="font-medium text-foreground">
-                    {phase.done > 0 ? `${VERB[phase.run].done} ${posts(phase.done)} for ${usd(phase.usd)}.` : 'Nothing needed doing.'}
-                  </span>
-                  {phase.unreadable > 0 && ` ${posts(phase.unreadable)} had no caption or picture to go on.`}
-                  {phase.failed > 0 && ` ${posts(phase.failed)} couldn’t be done this time and will be tried again.`}
-                  {phase.stopped && ` ${phase.stopped}`}
-                  {phase.run !== 'upgrade' && phase.run !== 'suggest' && phase.done > 0 && unsure > 0 && ` Anything the AI wasn’t sure about is in ${NO_CATEGORY}.`}
-                </p>
-                <Button size="sm" variant="ghost" onClick={() => setPhase({ kind: 'idle' })}>
-                  Done
-                </Button>
-              </div>
-            )}
+            {phase.kind === 'finished' && <Summary phase={phase} onDone={() => setPhase({ kind: 'idle' })} onTriage={onTriage} onShowFailed={onShowFailed} />}
 
             {error && <p className="mt-2 text-destructive">{error}</p>}
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/**
+ * What a run did, and what it left for the user, each with the way to it: the posts that
+ * need a category open one by one, the ones that couldn't be organised open as a list.
+ */
+function Summary({
+  phase,
+  onDone,
+  onTriage,
+  onShowFailed,
+}: {
+  phase: Extract<Phase, { kind: 'finished' }>;
+  onDone: () => void;
+  onTriage: () => void;
+  onShowFailed: () => void;
+}) {
+  const filing = phase.run !== 'upgrade' && phase.run !== 'suggest';
+  const filed = filing ? phase.done - phase.unsure : 0;
+  const link = 'font-medium text-foreground underline underline-offset-2';
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="font-medium text-foreground">
+          {phase.done > 0 ? `${VERB[phase.run].done} ${posts(phase.done)} for ${usd(phase.usd)}.` : 'Nothing needed doing.'}
+          {phase.stopped && <span className="font-normal text-muted-foreground"> {phase.stopped}</span>}
+        </p>
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+      {(filing && phase.done > 0) || phase.failed > 0 || phase.unreadable > 0 ? (
+        <ul className="grid gap-1 sm:grid-cols-2">
+          {filing && filed > 0 && <li>✅ {posts(filed)} filed under a category</li>}
+          {filing && phase.twoCategories > 0 && <li>➕ {posts(phase.twoCategories)} also in a second one</li>}
+          {filing && phase.unsure > 0 && (
+            <li>
+              🤔 {posts(phase.unsure)} {phase.unsure === 1 ? 'needs' : 'need'} you.{' '}
+              <button type="button" onClick={onTriage} className={link}>
+                Sort them one by one
+              </button>
+            </li>
+          )}
+          {phase.failed > 0 && (
+            <li>
+              ⚠️ {posts(phase.failed)} couldn’t be organised.{' '}
+              <button type="button" onClick={onShowFailed} className={link}>
+                See why
+              </button>
+            </li>
+          )}
+          {phase.unreadable > 0 && <li>🫥 {posts(phase.unreadable)} had no caption or picture to go on</li>}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 

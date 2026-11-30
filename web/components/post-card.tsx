@@ -1,12 +1,31 @@
 'use client';
 
-import { Play } from 'lucide-react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { ChevronDown, Play } from 'lucide-react';
 import { useState } from 'react';
-import { emojiOf } from '@/lib/emoji';
+import { CategoryItems, MENU_CONTENT, useCategoryMove } from '@/components/category-fix';
+import type { Filing } from '@/lib/corrections';
+import { emojiOf, labelEmojiOf } from '@/lib/emoji';
 import { categoryLabel, handleOf, profileUrl, type Post } from '@/lib/library';
 import { cn } from '@/lib/utils';
 
-export function PostCard({ post, thumb, eager, active, onOpen }: { post: Post; thumb?: string; eager?: boolean; active?: boolean; onOpen: () => void }) {
+export function PostCard({
+  post,
+  thumb,
+  eager,
+  active,
+  onOpen,
+  onMoved,
+}: {
+  post: Post;
+  thumb?: string;
+  eager?: boolean;
+  active?: boolean;
+  onOpen: () => void;
+  /** The user moved it to another category from the card. */
+  onMoved: (filing: Filing) => void;
+}) {
+  const { saving, filed, current, move } = useCategoryMove(post, onMoved);
   const unsorted = !post.category || post.category === 'Uncategorized';
   const label = categoryLabel(post);
   const handle = handleOf(post);
@@ -51,16 +70,34 @@ export function PostCard({ post, thumb, eager, active, onOpen }: { post: Post; t
       </button>
       {/* Two short lines: what it is, then who posted it, so neither crowds the other out. */}
       <div className="mt-2 min-w-0 text-[12px] leading-[18px]">
-        <p className={cn('flex min-w-0 items-center gap-1', unsorted ? 'text-muted-foreground' : 'font-medium')}>
-          <span aria-hidden>{post.categorized_at === null ? '⏳' : emojiOf(post.category)}</span>
-          <span className="truncate">{label}</span>
-          {post.also_category && (
-            <span className="shrink-0 font-normal text-muted-foreground" title={`Also in ${post.also_category}`}>
-              <span className="sr-only">, also in {post.also_category}</span>
-              <span aria-hidden>+ {emojiOf(post.also_category)}</span>
-            </span>
-          )}
-        </p>
+        {/* The category is also the quickest way to fix it: one press opens every category. */}
+        <Menu.Root>
+          <Menu.Trigger asChild>
+            <button
+              type="button"
+              disabled={saving}
+              aria-label={`${label}${post.also_category ? `, also in ${post.also_category}` : ''}. Change category`}
+              className={cn(
+                'group/cat -mx-1 flex max-w-[calc(100%+0.5rem)] min-w-0 items-center gap-1 rounded px-1 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent',
+                unsorted ? 'text-muted-foreground' : 'font-medium',
+              )}
+            >
+              <span aria-hidden>{labelEmojiOf(post)}</span>
+              <span className="truncate">{saving ? 'Moving…' : label}</span>
+              {post.also_category && (
+                <span className="shrink-0 font-normal text-muted-foreground" title={`Also in ${post.also_category}`} aria-hidden>
+                  + {emojiOf(post.also_category)}
+                </span>
+              )}
+              <ChevronDown className="size-3 shrink-0 opacity-0 transition-opacity group-hover/cat:opacity-60 group-data-[state=open]/cat:opacity-60" />
+            </button>
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content align="start" sideOffset={4} className={MENU_CONTENT}>
+              <CategoryItems current={filed ? current : undefined} onPick={move} />
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
         {handle && (
           <a
             href={profileUrl(handle)}

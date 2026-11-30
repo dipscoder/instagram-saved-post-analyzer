@@ -5,7 +5,7 @@ import { supabase } from './supabase';
 /** The columns the library shows. Everything else on the row stays in the database. */
 const POST_COLUMNS =
   'shortcode, permalink, handle, caption, hashtags, thumbnail_url, thumbnail_stored, is_video, ' +
-  'thumbnail_format, duration_sec, audio_track_name, category, also_category, subcategory, tags, summary, collections, saved_rank, categorized_at, model_used';
+  'thumbnail_format, duration_sec, audio_track_name, category, also_category, subcategory, tags, summary, collections, saved_rank, categorized_at, model_used, index_attempts';
 
 export interface Post {
   shortcode: string;
@@ -30,6 +30,8 @@ export interface Post {
   categorized_at: string | null;
   /** Who filed it: a model, 'rules', or 'you' for a category the user chose. */
   model_used: string | null;
+  /** Failed attempts since the post last changed. Search results leave it out. */
+  index_attempts?: number;
 }
 
 /**
@@ -38,17 +40,32 @@ export interface Post {
  */
 export const NO_CATEGORY = 'Needs a category';
 export const NOT_ORGANISED = 'Not organised yet';
+export const GAVE_UP = 'Couldn’t organise';
+
+type Labelled = Pick<Post, 'category' | 'categorized_at' | 'index_attempts'>;
+
+/** Never filed, and tried three times: left out of Organise until retried. */
+export function gaveUp(post: Labelled): boolean {
+  return post.categorized_at === null && (post.index_attempts ?? 0) >= 3;
+}
 
 /** The category a post is shown under. */
-export function categoryLabel(post: Pick<Post, 'category' | 'categorized_at'>): string {
+export function categoryLabel(post: Labelled): string {
+  if (gaveUp(post)) return GAVE_UP;
   if (post.categorized_at === null) return NOT_ORGANISED;
   return post.category && post.category !== UNCATEGORIZED ? post.category : NO_CATEGORY;
 }
 
+/**
+ * Which posts in Needs a category: the AI wasn't sure, it couldn't organise them (tried
+ * three times), or they were never organised.
+ */
+export type NeedsPart = 'unsure' | 'failed' | 'new';
+
 /** What the sidebar is showing. `needs-look` is every post without a confident category. */
 export type View =
   | { kind: 'all' }
-  | { kind: 'needs-look' }
+  | { kind: 'needs-look'; part?: NeedsPart }
   | { kind: 'category'; name: string }
   | { kind: 'collection'; id: string };
 
@@ -94,6 +111,9 @@ export async function fetchPosts(view: View, query: string, page: number, signal
   if (view.kind === 'category') q = q.or(`category.eq.${quoted(view.name)},also_category.eq.${quoted(view.name)}`);
   if (view.kind === 'collection') q = q.contains('collections', [view.id]);
   if (view.kind === 'needs-look') q = q.or(`category.is.null,category.eq.${UNCATEGORIZED}`);
+  if (view.kind === 'needs-look' && view.part === 'unsure') q = q.not('categorized_at', 'is', null);
+  if (view.kind === 'needs-look' && view.part === 'failed') q = q.is('categorized_at', null).gte('index_attempts', 3);
+  if (view.kind === 'needs-look' && view.part === 'new') q = q.is('categorized_at', null).lt('index_attempts', 3);
   for (const filter of searchFilters(query)) q = q.or(filter);
 
   if (signal) q = q.abortSignal(signal);

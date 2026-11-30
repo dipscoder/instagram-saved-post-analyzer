@@ -24,29 +24,21 @@
  * `suggest: true` asks for them for posts filed before suggestions existed: category
  * decisions only, a fraction of the cost of filing, and each post is asked at most once.
  *
- *   200 { sorted, embedded, transcribed, unreadable, failed, usd }
+ *   200 { sorted, unsure, twoCategories, embedded, transcribed, unreadable, failed, usd }
  *   400 bad request · 401 not signed in · 402 daily limit reached
  *   429 OpenAI is rate limiting (retry) · 502 OpenAI or the database failed · 500 not configured
  */
 
 import { embeddingCostUsd, embeddingsBody, embeddingText, readEmbeddings, vectorLiteral } from '@saved-index/shared/embedding';
-import type { Filed, ModelResult } from '@saved-index/shared/filing';
+import type { Filed } from '@saved-index/shared/filing';
 import { isInstagramVideoUrl, tooLong, transcribeCostUsd } from '@saved-index/shared/transcript';
-import {
-  combine,
-  costUsd,
-  decisionsBody,
-  MODEL_LABEL,
-  readDecisions,
-  readSummaries,
-  summaryBody,
-  usageOf,
-  type AnalyzeRequest,
-} from '../analyze/decide';
+import { MODEL_LABEL } from '../analyze/decide';
+import { decideOne, fileOne, inParallel } from '../analyze/file-one';
 import { callerOf, capReached, error, openai, recordUsage, spentToday, transcribe, type Caller, type Transcribed } from '../_shared/server';
 import {
   BadSortRequest,
   embeddingFields,
+  FILE_CONCURRENCY,
   filedFrom,
   hasAnyText,
   modelText,
@@ -110,53 +102,33 @@ async function route(req: Request, env: Env): Promise<Response> {
   const plan = planSort(rows, { refile, againBefore });
 
   const at = new Date();
-  const verdicts = plan.ruled.map(({ row, filed }) => verdictRow(row, filed, 'rules', at));
+  const verdicts: Record<string, unknown>[] = [];
   // Everything filed in this request, plus anything filed earlier but not yet embedded.
-  const toEmbed: { row: SortRow; filed?: Filed }[] = [...plan.ruled, ...plan.embedOnly.map((row) => ({ row }))];
+  const toEmbed: { row: SortRow; filed?: Filed }[] = plan.embedOnly.map((row) => ({ row }));
   // Recorded on the posts, so a post that cannot be indexed says why and is not retried forever.
   const failures: Failure[] = [...reels.failures];
   // What the AI would suggest for each post it filed as not sure.
   const suggestions: Suggestion[] = [];
   let usd = reels.usd;
   let rateLimited = reels.rateLimited;
-  const billed = reels.count + plan.text.length + plan.vision.length;
+  const billed = reels.count + plan.file.length;
 
-  const file = async (batch: SortRow[], image?: string): Promise<void> => {
-    const body: AnalyzeRequest = { posts: batch.map((row, id) => ({ id, text: modelText(row) })), image };
-    // Both calls are billed whether or not the other succeeds; one answering is enough.
-    const [decisions, summaries] = await Promise.all([
-      openai('decisions', decisionsBody(body), env.openaiKey),
-      openai('responses', summaryBody(body), env.openaiKey),
-    ]);
-    usd += costUsd(usageOf(decisions.reply), usageOf(summaries.reply));
-    const busy = decisions.status === 429 || summaries.status === 429;
-    if (busy) rateLimited = true;
-    const decided = readDecisions(decisions.reply);
-    const results = new Map<number, ModelResult>(combine(body, decided, readSummaries(summaries.reply)).map((r) => [r.id, r]));
-    const reason = decisions.reply === null && summaries.reply === null ? 'openai_error' : 'no_answer';
-    batch.forEach((row, id) => {
-      const result = results.get(id);
+  // Each post alone, with its picture: one slow or refused post fails only itself.
+  await inParallel(plan.file, FILE_CONCURRENCY, async (row) => {
+    const image = row.thumbnail_stored ? ((await thumbnail(env.supabaseUrl, caller, thumbnailPath(userId, row))) ?? undefined) : undefined;
+    if (!image && !hasAnyText(row)) return void failures.push({ row, reason: 'nothing_to_read' });
+    const one = await fileOne(modelText(row), image, (endpoint, body) => openai(endpoint, body, env.openaiKey));
+    usd += one.usd;
+    if (one.busy) rateLimited = true;
+    if (!one.judged) {
       // A rate limit is ours, not the post's: it is retried without counting against it.
-      if (!result) return void (busy ? failures.push({ row, reason, counted: false }) : failures.push({ row, reason }));
-      const filed = filedFrom(row, result);
-      verdicts.push(verdictRow(row, filed, MODEL_LABEL, at, decided.get(id)?.also ?? null));
-      toEmbed.push({ row, filed });
-      if (filed.category === null) suggestions.push({ shortcode: row.shortcode, suggestions: decided.get(id)?.ranked ?? [] });
-    });
-  };
-
-  const textBatch = [...plan.text];
-  const pictures = await Promise.all(plan.vision.map((row) => thumbnail(env.supabaseUrl, caller, thumbnailPath(userId, row))));
-  const jobs: Promise<void>[] = [];
-  plan.vision.forEach((row, i) => {
-    const image = pictures[i];
-    if (image) jobs.push(file([row], image));
-    // The picture could not be read this time: file from whatever words there are.
-    else if (hasAnyText(row)) textBatch.push(row);
-    else failures.push({ row, reason: 'nothing_to_read' });
+      return void failures.push(one.busy ? { row, reason: 'openai_error', counted: false } : { row, reason: 'no_answer' });
+    }
+    const filed = filedFrom(row, one.judged.result);
+    verdicts.push(verdictRow(row, filed, MODEL_LABEL, at, one.judged.also));
+    toEmbed.push({ row, filed });
+    if (filed.category === null) suggestions.push({ shortcode: row.shortcode, suggestions: one.judged.ranked });
   });
-  if (textBatch.length) jobs.push(file(textBatch));
-  await Promise.all(jobs);
   for (const row of plan.unreadable) failures.push({ row, reason: 'nothing_to_read', final: true });
 
   const failed = [...new Set([...failures.map((f) => f.row.shortcode), ...plan.waiting.map((r) => r.shortcode)])];
@@ -189,6 +161,8 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   return Response.json({
     sorted: verdicts.length,
+    unsure: verdicts.filter((v) => v['category'] === null).length,
+    twoCategories: verdicts.filter((v) => v['also_category']).length,
     embedded: embedded.count,
     transcribed: reels.count,
     unreadable: plan.unreadable.map((r) => r.shortcode),
@@ -217,31 +191,17 @@ async function suggest(env: Env, caller: Caller, userId: string, shortcodes: str
   let usd = 0;
   let rateLimited = false;
 
-  const ask = async (batch: SortRow[], image?: string): Promise<void> => {
-    const body: AnalyzeRequest = { posts: batch.map((row, id) => ({ id, text: modelText(row) })), image };
-    const { reply, status } = await openai('decisions', decisionsBody(body), env.openaiKey);
-    usd += costUsd(usageOf(reply), { inputTokens: 0, outputTokens: 0 });
-    if (status === 429) rateLimited = true;
-    const decided = readDecisions(reply);
+  await inParallel(plan.ask, FILE_CONCURRENCY, async (row) => {
+    const image = row.thumbnail_stored ? ((await thumbnail(env.supabaseUrl, caller, thumbnailPath(userId, row))) ?? undefined) : undefined;
+    const notes = { summary: row.summary ?? undefined, tags: row.tags ?? undefined };
+    const { decision, usd: cost, busy } = await decideOne(modelText(row), notes, image, (endpoint, body) => openai(endpoint, body, env.openaiKey));
+    usd += cost;
+    if (busy) rateLimited = true;
     // A post the API did not answer is left unasked, for the next run.
-    batch.forEach((row, id) => {
-      const d = decided.get(id);
-      if (d) out.push({ shortcode: row.shortcode, suggestions: d.category ? [d.category] : d.ranked });
-    });
-  };
-
-  const text = [...plan.text];
-  const pictures = await Promise.all(plan.vision.map((row) => thumbnail(env.supabaseUrl, caller, thumbnailPath(userId, row))));
-  const jobs: Promise<void>[] = [];
-  plan.vision.forEach((row, i) => {
-    const image = pictures[i];
-    if (image) jobs.push(ask([row], image));
-    else text.push(row);
+    if (decision) out.push({ shortcode: row.shortcode, suggestions: decision.category ? [decision.category] : decision.ranked });
   });
-  if (text.length) jobs.push(ask(text));
-  await Promise.all(jobs);
 
-  const billed = plan.text.length + plan.vision.length;
+  const billed = plan.ask.length;
   if (usd > 0) await recordUsage(env.supabaseUrl, caller, usd, billed);
   if (!out.length && rateLimited) return error(429, 'OpenAI is busy. Retrying shortly.');
   if (!(await saveSuggestions(env.supabaseUrl, caller, out))) return error(502, 'Could not save the suggestions. Try again shortly.');

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import type { Filing } from '@/lib/corrections';
-import { emojiOf } from '@/lib/emoji';
+import { emojiOf, labelEmojiOf } from '@/lib/emoji';
 import { categoryLabel, fetchDetails, handleOf, INDEX_ERRORS, instagramUrl, profileUrl, type Post, type PostDetails } from '@/lib/library';
 
 export function PostSheet({
@@ -69,7 +69,7 @@ export function PostSheet({
             <div className="space-y-5 p-5">
               <div>
                 <SheetTitle className="text-base font-semibold">
-                  <span aria-hidden className="mr-1.5">{post.categorized_at === null ? '⏳' : emojiOf(post.category)}</span>
+                  <span aria-hidden className="mr-1.5">{labelEmojiOf(post)}</span>
                   {categoryLabel(post)}
                   {post.subcategory && <span className="font-normal text-muted-foreground"> · {post.subcategory}</span>}
                 </SheetTitle>

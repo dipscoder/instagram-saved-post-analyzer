@@ -121,7 +121,7 @@ export function HowItWorks() {
 
         <Section title="What it costs" lead="List prices, paid from the app’s OpenAI account. Nothing is spent until you confirm the quote.">
           <div className="overflow-hidden rounded-lg border text-[13px]">
-            <PriceRow what="Keyword rules, search, Change category, Sort one by one" price="Free" />
+            <PriceRow what="Search, Change category, Sort one by one" price="Free" />
             <PriceRow what={`Choosing a category (${PIPELINE.decisionsModel})`} price={`${rate(P.decisionsInput)} per million tokens read`} />
             <PriceRow
               what={`Summary and tags (${PIPELINE.summaryModel})`}
@@ -129,11 +129,12 @@ export function HowItWorks() {
             />
             <PriceRow what={`Search by meaning (${PIPELINE.embeddingModel})`} price={`${rate(P.embeddings)} per million tokens`} />
             <PriceRow what={`Reel transcripts (${PIPELINE.transcribeModel})`} price={`$${P.transcribePerMinute} per minute of audio`} />
-            <PriceRow what="A typical post, all steps" price="about $0.0002" strong />
+            <PriceRow what="A typical post, all steps" price="about $0.0007" strong />
           </div>
           <p className="mt-3 text-[13px] text-muted-foreground">
-            A token is roughly ¾ of a word. Posts go {PIPELINE.batchSize} at a time and share one set of instructions, which
-            is why it is cheap. Quotes show the most a run can cost, so the real bill is usually lower.
+            A token is roughly ¾ of a word. Each post is read on its own, with its picture: it costs a little more than reading
+            them in a pile, and it is what keeps one post’s category from leaking into the next. Quotes show the most a run can
+            cost, so the real bill is usually lower.
           </p>
         </Section>
 
@@ -222,11 +223,11 @@ function Diagram({ stats }: { stats: PipelineStats | null }) {
       </Lane>
       <Join />
       <Lane label="On the server · when you press Organise">
-        <Node title="Keyword rules" note="Files a post when one category clearly wins" cost="free" stat={count(stats?.byRules, 'filed')} />
-        <Arrow />
         <Node title="Listen" note="A reel’s words, written down once" cost={`$${P.transcribePerMinute}/min`} stat={count(stats?.transcribed, 'reels')} />
         <Arrow />
-        <Node title="Decide + Describe" note={`${PIPELINE.decisionsModel} picks a category; ${PIPELINE.summaryModel} writes a summary and tags`} cost="AI" />
+        <Node title="Look + describe" note={`${PIPELINE.summaryModel} reads one post and its picture, writes a summary and tags`} cost="AI" />
+        <Arrow />
+        <Node title="Decide" note={`${PIPELINE.decisionsModel} weighs every category, from the post and those notes`} cost="AI" />
         <Arrow />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <Node title={`Sure (≥ ${sure}%)`} note="Filed under a category, and Also in a second when it fits" stat={count(stats?.byModel, 'by the AI')} />
@@ -257,25 +258,26 @@ function details(stats: PipelineStats | null): { title: string; body: ReactNode 
       body: 'The extension only reads responses Instagram already sends your browser. It never calls Instagram itself and never talks to a model.',
     },
     {
-      title: 'Keyword rules',
-      body: (
-        <>
-          Each category has its own hashtags and words, like <Code>#recipe</Code>. A post is filed free only when one category
-          is well ahead of every other; anything closer goes to the AI.
-        </>
-      ),
-    },
-    {
       title: 'Listen',
       body: 'For a reel, what is said is usually the best clue. The server fetches its smallest version from Instagram’s servers and transcribes it once. Reels over ten minutes are skipped.',
     },
     {
-      title: 'Decide + Describe',
+      title: 'Look + describe',
       body: (
         <>
-          Up to {PIPELINE.batchSize} posts go together, as a few short lines each. A post with almost no words also sends its
-          picture. One model picks one of {PIPELINE.categories} categories and how likely it is; another, at the same moment,
-          writes the summary and tags.
+          Every post is read on its own, never in a pile with others, and always with its picture: captions can be about
+          something else entirely (reposts paste viral text over any video). The first model writes the summary and tags and
+          names a category.
+        </>
+      ),
+    },
+    {
+      title: 'Decide',
+      body: (
+        <>
+          A second model gives each of the {PIPELINE.categories} categories a probability, from the post, its picture and the
+          first model’s notes. At {sure}% or more the post is filed. When it is less sure but still gives the first model’s
+          pick at least {pct(PIPELINE.agreeProbability)}, the two agree and the post is filed there.
         </>
       ),
     },
@@ -294,7 +296,7 @@ function details(stats: PipelineStats | null): { title: string; body: ReactNode 
       title: 'Not sure',
       body: (
         <>
-          Below {sure}%, and not split between two, the post gets no category but keeps the AI’s likeliest ones as suggestions.
+          When the two disagree, the post gets no category but keeps both of their picks as suggestions.
           {stats && stats.unsure > 0 ? ` ${n(stats.unsure)} of yours are waiting in Needs a category.` : ''} Confirming one is a
           single press, and free.
         </>
@@ -331,9 +333,9 @@ function Section({ title, lead, children }: { title: string; lead: string; child
 }
 
 const PATH_LABEL: Record<Walkthrough['path'], string> = {
-  rules: 'Filed free by the keyword rules',
-  text: 'Filed from its words, in a batch',
-  picture: 'Filed from its words and its picture',
+  rules: 'Filed free by the keyword rules (since retired)',
+  text: 'Filed by the AI from its words',
+  picture: 'Filed by the AI from its words and picture',
   you: 'Filed by you',
 };
 
@@ -349,9 +351,7 @@ function WalkthroughView({ w }: { w: Walkthrough }) {
         <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-3 font-mono text-[12px] leading-relaxed">
           {w.modelInput}
         </pre>
-        <p className="mt-2 text-[12px] text-muted-foreground">
-          {w.ruleCategory ? `The keyword rules matched ${w.ruleCategory}.` : 'No keyword rule matched, so it went to the model.'}
-        </p>
+        <p className="mt-2 text-[12px] text-muted-foreground">Along with its picture, when one is stored.</p>
       </Panel>
 
       <Panel label="2 · What came back">
@@ -417,6 +417,3 @@ function Guard({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Code({ children }: { children: ReactNode }) {
-  return <code className="rounded bg-muted px-1 py-px font-mono text-[12px] text-foreground">{children}</code>;
-}

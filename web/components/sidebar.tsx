@@ -12,6 +12,7 @@ function same(a: View, b: View): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === 'category' && b.kind === 'category') return a.name === b.name;
   if (a.kind === 'collection' && b.kind === 'collection') return a.id === b.id;
+  if (a.kind === 'needs-look' && b.kind === 'needs-look') return (a.part ?? null) === (b.part ?? null);
   return true;
 }
 
