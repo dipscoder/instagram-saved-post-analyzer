@@ -21,7 +21,7 @@ export function SheetContent({ className, children, ...props }: ComponentProps<t
       <Dialog.Content
         className={cn(
           'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l bg-background shadow-xl outline-none sm:max-w-md',
-          'data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right',
+          'data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=open]:duration-300 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=closed]:duration-200 ease-[cubic-bezier(0.2,0,0,1)]',
           className,
         )}
         onPointerDownOutside={keepOpenFor}

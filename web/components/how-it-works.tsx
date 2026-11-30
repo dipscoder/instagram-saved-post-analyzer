@@ -102,8 +102,8 @@ export function HowItWorks() {
             </Guard>
           </div>
           <p className="mt-3 text-[13px] text-muted-foreground">
-            Or don’t spend at all: Change category in a post is free, and Sort them one by one goes through Needs a category with
-            the AI’s suggestions, one press each.
+            Or don’t spend at all: tap a post’s category to change it, free, and Sort one by one goes through Needs a category
+            with the AI’s suggestions, one tap each.
           </p>
         </Section>
 
@@ -121,7 +121,7 @@ export function HowItWorks() {
 
         <Section title="What it costs" lead="List prices, paid from the app’s OpenAI account. Nothing is spent until you confirm the quote.">
           <div className="overflow-hidden rounded-lg border text-[13px]">
-            <PriceRow what="Search, Change category, Sort one by one" price="Free" />
+            <PriceRow what="Search, changing a category, Sort one by one" price="Free" />
             <PriceRow what={`Choosing a category (${PIPELINE.decisionsModel})`} price={`${rate(P.decisionsInput)} per million tokens read`} />
             <PriceRow
               what={`Summary and tags (${PIPELINE.summaryModel})`}
@@ -141,15 +141,15 @@ export function HowItWorks() {
         <Section title="Guardrails" lead="What keeps it accurate, and the bill honest.">
           <div className="grid gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-2">
             <Guard title="No category over a guess">
-              Under {sure}% likely, a post goes to Needs a category with the AI’s best guesses as suggestions. A wrong category
-              hides a post where you would never look. A close call between two goes under both.
+              Under {sure}% likely, and unless both AI readers agree, a post goes to Needs a category with their best guesses as
+              suggestions. A wrong category hides a post where you would never look. A close call between two goes under both.
             </Guard>
             <Guard title="Quote, then confirm">
-              Every run shows its most possible cost and spends nothing until a second press. Stop ends it after the current
-              batch.
+              Every run shows its most possible cost and spends nothing until a second press. Stop ends it after the posts
+              already on their way.
             </Guard>
             <Guard title="Paid once">
-              An organised post is never sent again unless you ask. A batch sent twice by a flaky connection is billed once.
+              An organised post is never sent again unless you ask. A request sent twice by a flaky connection is billed once.
             </Guard>
             <Guard title="Your choices stick">
               A category you pick by hand beats every AI answer, and no bulk run replaces it.
@@ -158,7 +158,7 @@ export function HowItWorks() {
               The server refuses new work once the day’s spend reaches the cap, and the run stops with a clear message.
             </Guard>
             <Guard title="Failures are counted">
-              A post that can’t be organised records why. After three tries it waits for you instead of being billed again.
+              A post that can’t be organised records why, and gets one more try on its own. After three it waits in Needs a category, under Couldn’t organise, instead of being billed again.
             </Guard>
           </div>
         </Section>

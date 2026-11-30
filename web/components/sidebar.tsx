@@ -2,17 +2,17 @@
 
 import { Bookmark, Folder } from 'lucide-react';
 import { motion } from 'motion/react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { emojiOf, NO_CATEGORY_EMOJI } from '@/lib/emoji';
 import { NO_CATEGORY, type Facets, type View } from '@/lib/library';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
+/** Whether two views are the same place to navigate to. Needs a category stays lit in any of its parts. */
 function same(a: View, b: View): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === 'category' && b.kind === 'category') return a.name === b.name;
   if (a.kind === 'collection' && b.kind === 'collection') return a.id === b.id;
-  if (a.kind === 'needs-look' && b.kind === 'needs-look') return (a.part ?? null) === (b.part ?? null);
   return true;
 }
 
@@ -107,6 +107,12 @@ export function Sidebar({
 
 /** The same choices as a scrolling row of chips, for screens too narrow for a sidebar. */
 export function FilterChips({ facets, view, onView }: { facets: Facets | null; view: View; onView: (v: View) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  // The chosen chip is always in view, even after a reload on a category far down the row.
+  useEffect(() => {
+    const chip = row.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    chip?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  }, [view, facets]);
   if (!facets) return null;
   const items: { v: View; label: string }[] = [
     { v: { kind: 'all' }, label: 'All' },
@@ -115,13 +121,18 @@ export function FilterChips({ facets, view, onView }: { facets: Facets | null; v
     ...facets.categories.map((c) => ({ v: { kind: 'category', name: c.key } as View, label: `${emojiOf(c.key)} ${c.label}` })),
   ];
   return (
-    <div className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 md:hidden">
+    <div
+      ref={row}
+      className="sticky top-0 z-10 -mx-4 -mt-6 mb-4 flex gap-2 overflow-x-auto bg-background/90 px-4 pb-2.5 pt-3 sm:-mx-6 sm:px-6 backdrop-blur [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
+    >
       {items.map(({ v, label }) => (
         <button
           key={label}
+          type="button"
+          aria-pressed={same(view, v)}
           onClick={() => onView(v)}
           className={cn(
-            'h-8 shrink-0 rounded-full border px-3 text-[13px]',
+            'h-8 shrink-0 rounded-full border px-3 text-[13px] transition-colors',
             same(view, v) ? 'border-primary bg-primary text-primary-foreground' : 'text-muted-foreground',
           )}
         >

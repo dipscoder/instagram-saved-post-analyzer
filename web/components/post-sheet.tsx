@@ -30,6 +30,41 @@ export function PostSheet({
   /** Moves to the previous or next post in the grid; absent at either end. */
   onStep: { prev?: () => void; next?: () => void };
 }) {
+  // The last post shown stays while the panel slides away, so closing animates out rather
+  // than emptying the panel and snapping it shut.
+  const [shown, setShown] = useState({ post, thumb });
+  if (post !== null && (post !== shown.post || thumb !== shown.thumb)) setShown({ post, thumb });
+  const open = post !== null;
+  return (
+    <PostPanel
+      open={open}
+      post={open ? post : shown.post}
+      thumb={open ? thumb : shown.thumb}
+      onClose={onClose}
+      onFixed={onFixed}
+      onIndexed={onIndexed}
+      onStep={onStep}
+    />
+  );
+}
+
+function PostPanel({
+  open,
+  post,
+  thumb,
+  onClose,
+  onFixed,
+  onIndexed,
+  onStep,
+}: {
+  open: boolean;
+  post: Post | null;
+  thumb?: string;
+  onClose: () => void;
+  onFixed: (post: Post, filing: Filing) => void;
+  onIndexed: (post: Post) => void;
+  onStep: { prev?: () => void; next?: () => void };
+}) {
   // Read again after the panel indexes the post, for its transcript or why it failed.
   const [readCount, setReadCount] = useState(0);
   const details = useDetails(post, readCount);
@@ -38,7 +73,7 @@ export function PostSheet({
   // ← and → step through the grid without closing the panel. Not while a menu is open or a
   // field has focus, where the arrows already mean something.
   useEffect(() => {
-    if (!post) return;
+    if (!post || !open) return;
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target instanceof HTMLElement ? e.target : null;
@@ -48,9 +83,9 @@ export function PostSheet({
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [post, onStep]);
+  }, [post, open, onStep]);
   return (
-    <Sheet open={post !== null} onOpenChange={(open) => !open && onClose()}>
+    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
       {post && (
         <SheetContent>
           {/* Stepping to the next post cross-fades the panel rather than snapping. */}
@@ -62,9 +97,22 @@ export function PostSheet({
             className="flex-1 overflow-y-auto"
           >
             {thumb && (
-              // eslint-disable-next-line @next/next/no-img-element
-              // Kept short, so what the AI made of the post is in view without scrolling.
-              <img src={thumb} alt="" referrerPolicy="no-referrer" className="h-[min(40vh,22rem)] w-full bg-muted object-contain" />
+              // Kept short, so what the AI made of the post is in view without scrolling. A swipe
+              // sideways on the picture steps to the next or previous post, as on a phone.
+              <motion.img
+                src={thumb}
+                alt=""
+                referrerPolicy="no-referrer"
+                draggable={false}
+                drag="x"
+                dragConstraints={{ left: 0, right: 0 }}
+                dragElastic={0.25}
+                onDragEnd={(_, info) => {
+                  if (info.offset.x < -60) onStep.next?.();
+                  if (info.offset.x > 60) onStep.prev?.();
+                }}
+                className="h-[min(40vh,22rem)] w-full cursor-grab bg-muted object-contain active:cursor-grabbing"
+              />
             )}
             <div className="space-y-5 p-5">
               <div>
@@ -137,7 +185,7 @@ export function PostSheet({
               )}
             </div>
           </motion.div>
-          <div className="flex gap-2 border-t p-4">
+          <div className="flex gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <Tooltip label="Previous post" shortcut="←" side="top">
               <Button variant="outline" size="icon" className="size-9" disabled={!onStep.prev} onClick={onStep.prev} aria-label="Previous post">
                 <ChevronLeft />

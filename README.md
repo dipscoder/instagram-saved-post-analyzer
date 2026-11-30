@@ -76,15 +76,18 @@ server on its own, with its picture: one model describes it, a second picks its 
 from the post and that description, and the post is filed when they agree. Runs go newest
 saved first, and **Stop** ends a run after the posts in flight. Every
 summary is kept in a ledger keyed by the exact text the model was shown, so the same post
-is never paid for twice. Bringing older posts up to date (search by meaning, a reel's
-words) is a separate, optional offer under the main button, so the number you are asked to
-pay for only counts posts never organised.
+is never paid for twice. The **Organise N new** button beside the title only counts posts
+never organised; everything else (ask again about Needs a category, re-organise all,
+improve search for older posts) is in its menu. Each choice opens a dialog with the most it
+can cost, and a run shows as one slim line with Stop, then a one-line summary.
 
 **Needs a category.** When the AI isn't sure, it doesn't guess: the post waits in Needs a
-category with the categories it most likely belongs in. **Sort them one by one** shows one
-post at a time; press 1, 2 or 3 to file it, or S to skip.
+category with the categories it most likely belongs in. Its chips split it into **AI wasn't
+sure**, **Couldn't organise** and **Not organised yet**. **Sort one by one** shows one post at
+a time; press 1, 2 or 3 to file it, or S to skip.
 
-**Change category** in a post's panel is free and sticks. Its **Undo** puts the post back
+Tap the category under any post (or **Change category** in its panel) to move it: free,
+and it sticks. Its **Undo** puts the post back
 exactly as it was, subcategory included, and drops the correction.
 
 **Clear library** (web app → Settings) erases every post, picture, collection and summary

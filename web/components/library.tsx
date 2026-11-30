@@ -16,7 +16,9 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { Triage } from '@/components/triage';
 import { Welcome } from '@/components/welcome';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/toast';
 import { Tooltip } from '@/components/ui/tooltip';
+import { retryFailed } from '@/lib/sorting';
 import {
   fetchFacets,
   fetchPost,
@@ -71,11 +73,11 @@ function partCount(part: NeedsPart | undefined, facets: Facets): number {
   return facets.needsLook;
 }
 
-const PARTS: { part: NeedsPart | undefined; label: string }[] = [
-  { part: undefined, label: 'All' },
-  { part: 'unsure', label: 'AI wasn’t sure' },
-  { part: 'failed', label: 'Couldn’t organise' },
-  { part: 'new', label: 'Not organised yet' },
+const PARTS: { part: NeedsPart | undefined; label: string; hint: string }[] = [
+  { part: undefined, label: 'All', hint: 'Posts without a home yet. Give each one a category in a tap.' },
+  { part: 'unsure', label: 'AI wasn’t sure', hint: 'The AI couldn’t decide between topics. You choose, in a tap or two.' },
+  { part: 'failed', label: 'Couldn’t organise', hint: 'Something went wrong reading these. Open one to see why.' },
+  { part: 'new', label: 'Not organised yet', hint: 'Saved since you last organised.' },
 ];
 
 /** How many posts the sidebar says a view holds, when it is a plain view with no search. */
@@ -109,6 +111,8 @@ export function Library({ session }: { session: Session }) {
   const [open, setOpen] = useState<Post | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [triageOpen, setTriageOpen] = useState(false);
+  const [running, setRunning] = useState(false);
+  const toast = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const sortPanel = useRef<SortPanelHandle>(null);
@@ -318,7 +322,7 @@ export function Library({ session }: { session: Session }) {
             onKeyDown={(e) => e.key === 'Escape' && (setQuery(''), e.currentTarget.blur())}
             placeholder="Search your saves"
             aria-label="Search your saves"
-            className="h-9 w-full rounded-md border bg-muted/50 pl-9 pr-12 text-sm outline-none placeholder:text-muted-foreground focus:bg-background focus:ring-[3px] focus:ring-ring/15"
+            className="h-9 w-full rounded-md border bg-muted/50 pl-9 pr-9 text-sm sm:pr-12 outline-none placeholder:text-muted-foreground focus:bg-background focus:ring-[3px] focus:ring-ring/15"
           />
           {query ? (
             <button
@@ -338,7 +342,9 @@ export function Library({ session }: { session: Session }) {
         </label>
         <div className="ml-auto flex items-center gap-1">
           <HelpMenu />
-          <ThemeToggle />
+          <span className="max-sm:hidden">
+            <ThemeToggle />
+          </span>
           <Tooltip label="Settings">
             <Button variant="ghost" size="icon" onClick={() => setSettingsOpen(true)} aria-label="Settings">
               <Settings />
@@ -366,9 +372,11 @@ export function Library({ session }: { session: Session }) {
                   )}
                   {heading}
                 </motion.h1>
-                <span className="text-[13px] tabular-nums text-muted-foreground">
-                  {count.toLocaleString()} {count === 1 ? 'post' : 'posts'}
-                </span>
+                {(known !== null || settled) && (
+                  <span className="text-[13px] tabular-nums text-muted-foreground">
+                    {count.toLocaleString()} {count === 1 ? 'post' : 'posts'}
+                  </span>
+                )}
                 {scope && (
                   <span className="text-[13px] text-muted-foreground">
                     in {scope} ·{' '}
@@ -379,40 +387,72 @@ export function Library({ session }: { session: Session }) {
                 )}
                 {facets && facets.total > 0 && (
                   <div className="ml-auto">
-                    <OrganiseMenu facets={facets} onPick={(run) => sortPanel.current?.quote(run)} />
+                    <OrganiseMenu
+                      facets={facets}
+                      busy={running}
+                      onPick={(run) => sortPanel.current?.quote(run)}
+                      onShowFailed={() => setView({ kind: 'needs-look', part: 'failed' })}
+                    />
                   </div>
                 )}
               </div>
 
-              {/* Organising is offered wherever there is something to do, not only in Needs a category. */}
-              {facets && (
-                <SortPanel
-                  ref={sortPanel}
-                  facets={facets}
-                  showUnsure={view.kind === 'needs-look'}
-                  quiet={debounced !== ''}
-                  onSorted={refresh}
-                  onTriage={() => setTriageOpen(true)}
-                  onShowFailed={() => setView({ kind: 'needs-look', part: 'failed' })}
-                />
-              )}
+              {/* Takes no room until a run starts; then one line shows it, and what it left for you. */}
+              <SortPanel
+                ref={sortPanel}
+                onSorted={refresh}
+                onRunning={setRunning}
+                onTriage={() => setTriageOpen(true)}
+                onShowFailed={() => setView({ kind: 'needs-look', part: 'failed' })}
+              />
 
-              {/* Needs a category holds three different kinds of post; each is one press away. */}
-              {view.kind === 'needs-look' && facets && !debounced && (
-                <div className="-mx-1 mb-5 flex flex-wrap gap-1.5">
-                  {PARTS.filter(({ part }) => !part || partCount(part, facets) > 0).map(({ part, label }) => (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => setView(part ? { kind: 'needs-look', part } : { kind: 'needs-look' })}
-                      className={cn(
-                        'h-7 rounded-full border px-3 text-[12px] transition-colors',
-                        (view.part ?? undefined) === part ? 'border-foreground bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+              {/* Needs a category holds three kinds of post; each is one press away, with what to do about it. */}
+              {view.kind === 'needs-look' && facets && !debounced && facets.needsLook > 0 && (
+                <div className="mb-5 space-y-3">
+                  <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 [&::-webkit-scrollbar]:hidden">
+                      {PARTS.filter(({ part }) => !part || partCount(part, facets) > 0).map(({ part, label }) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => setView(part ? { kind: 'needs-look', part } : { kind: 'needs-look' })}
+                          className={cn(
+                            'h-7 shrink-0 rounded-full border px-3 text-[12px] transition-colors',
+                            (view.part ?? undefined) === part ? 'border-foreground bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {label} <span className="tabular-nums opacity-70">{partCount(part, facets)}</span>
+                        </button>
+                      ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[13px] text-muted-foreground">{PARTS.find((p) => p.part === view.part)?.hint}</p>
+                    <div className="flex shrink-0 gap-2">
+                      {view.part === 'failed' ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            retryFailed().then(
+                              () => {
+                                toast('They’ll be organised with your next new posts');
+                                refresh();
+                              },
+                              (e: Error) => toast(e.message),
+                            )
+                          }
+                        >
+                          Try them all again
+                        </Button>
+                      ) : (
+                        partCount('unsure', facets) > 0 &&
+                        view.part !== 'new' && (
+                          <Button size="sm" onClick={() => setTriageOpen(true)}>
+                            Sort one by one
+                          </Button>
+                        )
                       )}
-                    >
-                      {label} <span className="tabular-nums opacity-70">{partCount(part, facets)}</span>
-                    </button>
-                  ))}
+                    </div>
+                  </div>
                 </div>
               )}
 
