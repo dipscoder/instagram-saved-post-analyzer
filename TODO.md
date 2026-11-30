@@ -511,6 +511,23 @@ before being acted on.
 - [ ] After Re-organise all, sample again: how many posts got an Also in, and whether any
       split filings look wrong (raise SPLIT_MIN_EACH if so)
 
+## Phase 51 — Organise each post on its own (2026-11-30)
+After Re-organise all the result looked broken: a Hinge chat filed as Humor, 51 posts in
+Needs a category, and "1 post couldn't be organised" with no way to reach it.
+- [x] Causes found in the live data: captions that describe something else (reposts), the
+      25-post Decisions call mixing neighbours up (dating → Food, cafe → Fashion), and one
+      25-post batch of reels timing out, so 24 posts kept old verdicts and one gave up
+- [x] Each post is filed alone with its stored thumbnail: one reader describes it, a second
+      decides its category from the post and those notes, `judge` files when they agree
+- [x] Up to 8 posts at once on the server; the web sends 8 per request (4 reels), two at a
+      time, then retries every failed post once on its own
+- [x] Keyword rules no longer file anything on the server
+- [x] Needs a category splits into AI wasn't sure / Couldn't organise / Not organised yet,
+      and the "couldn't be organised" line links straight to those posts
+- [x] Change a post's category from its card, without opening it
+- [x] Every run ends with a summary: filed, also in a second category, need you, failed
+- [ ] After Re-organise all, sample again and see how many still need a category
+
 ## Not done — needs the user
 
 - [ ] **Revoke the committed OpenAI key.** A real key exists in repository history,

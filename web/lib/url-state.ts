@@ -1,10 +1,11 @@
-import type { View } from './library';
+import type { NeedsPart, View } from './library';
 
 /**
  * Where the user is in the library, as the address bar holds it, so a reload, a bookmark
  * or a shared link lands on the same view, search and open post:
  *
  *   /?view=needs · /?category=Food · /?collection=<id>   the view (none: All saved)
+ *   &part=unsure|failed|new                              which posts in Needs a category
  *   &q=pasta+recipe                                      the search
  *   &post=<shortcode>                                    the open post
  *
@@ -31,7 +32,7 @@ export function placeFrom(search: string): Place {
   const collection = param(params, 'collection');
   const view: View =
     params.get('view') === 'needs'
-      ? { kind: 'needs-look' }
+      ? partOf(params.get('part'))
       : category
         ? { kind: 'category', name: category }
         : collection
@@ -41,10 +42,17 @@ export function placeFrom(search: string): Place {
   return { view, query: (params.get('q') ?? '').slice(0, MAX_PARAM), post: post && SHORTCODE.test(post) ? post : null };
 }
 
+function partOf(raw: string | null): View {
+  const parts: NeedsPart[] = ['unsure', 'failed', 'new'];
+  const part = parts.find((p) => p === raw);
+  return part ? { kind: 'needs-look', part } : { kind: 'needs-look' };
+}
+
 /** The address for a place: `?…`, or empty for All saved with nothing open. */
 export function searchOf({ view, query, post }: Place): string {
   const params = new URLSearchParams();
   if (view.kind === 'needs-look') params.set('view', 'needs');
+  if (view.kind === 'needs-look' && view.part) params.set('part', view.part);
   if (view.kind === 'category') params.set('category', view.name);
   if (view.kind === 'collection') params.set('collection', view.id);
   if (query.trim()) params.set('q', query.trim());

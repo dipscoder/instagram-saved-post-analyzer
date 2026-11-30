@@ -17,6 +17,8 @@ export const PIPELINE = {
   minProbability: 0.6,
   /** A second category this likely is kept as "Also in". */
   alsoProbability: 0.25,
+  /** An unsure decision that gives the first reader's category this much files it there. */
+  agreeProbability: 0.3,
   /** A split vote: each of the top two this likely, and together this much, files under both. */
   splitEach: 0.3,
   splitTotal: 0.8,

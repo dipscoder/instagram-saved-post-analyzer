@@ -1,9 +1,9 @@
 /**
  * `npm run eval`: files every post in labeled.json exactly as the `sort` function does
- * (keyword rules first, then the Decisions API and the summary call together) and reports
- * how many land in the right category.
+ * (each post alone: described, then decided; see analyze/file-one.ts) and reports how many
+ * land in the right category.
  *
- *   npm run eval                 rules only, free, no key needed
+ *   npm run eval                 the free keyword rules only, as a baseline; no key needed
  *   OPENAI_API_KEY=… npm run eval -- --model
  *                                the full pipeline; costs about a tenth of a cent
  *   npm run eval -- --with /path/to/saved-index-corrections.json
@@ -15,19 +15,9 @@
  * put it in a file in this repository.
  */
 
-import { filedFromResult, signature, type FilingInput, type ModelResult } from '@saved-index/shared/filing';
+import { filedFromResult, signature, type FilingInput } from '@saved-index/shared/filing';
 import { classifyByRules, UNCATEGORIZED } from '@saved-index/shared/taxonomy';
-import {
-  combine,
-  costUsd,
-  decisionsBody,
-  MAX_POSTS,
-  readDecisions,
-  readSummaries,
-  summaryBody,
-  usageOf,
-  type AnalyzeRequest,
-} from '../functions/analyze/decide';
+import { fileOne } from '../functions/analyze/file-one';
 import labeled from './labeled.json';
 import { report, score, type Labeled, type Outcome } from './score';
 
@@ -54,30 +44,20 @@ const input = (p: Labeled): FilingInput => ({
 const asCategory = (c: string | null) => (c && c !== UNCATEGORIZED ? c : null);
 
 const outcomes: Outcome[] = [];
-const forModel: Labeled[] = [];
-for (const p of posts) {
-  const hit = classifyByRules(input(p));
-  if (hit) outcomes.push({ id: p.id, expected: p.expected, got: asCategory(hit.category), byRules: true });
-  else if (useModel) forModel.push(p);
-  else outcomes.push({ id: p.id, expected: p.expected, got: null, byRules: false });
-}
-
 let usd = 0;
-for (let i = 0; i < forModel.length; i += MAX_POSTS) {
-  const batch = forModel.slice(i, i + MAX_POSTS);
-  const req: AnalyzeRequest = { posts: batch.map((p, id) => ({ id, text: signature(input(p)) })) };
-  const [decisions, summaries] = await Promise.all([call('decisions', decisionsBody(req)), call('responses', summaryBody(req))]);
-  usd += costUsd(usageOf(decisions), usageOf(summaries));
-  const decided = readDecisions(decisions);
-  const results = new Map<number, ModelResult>(combine(req, decided, readSummaries(summaries)).map((r) => [r.id, r]));
-  batch.forEach((p, id) => {
-    const r = results.get(id);
-    const got = r ? asCategory(filedFromResult(input(p), r).category) : null;
-    outcomes.push({ id: p.id, expected: p.expected, got, also: got ? decided.get(id)?.also ?? null : null, byRules: false });
-  });
+for (const p of posts) {
+  if (!useModel) {
+    const hit = classifyByRules(input(p));
+    outcomes.push({ id: p.id, expected: p.expected, got: hit ? asCategory(hit.category) : null, byRules: true });
+    continue;
+  }
+  const one = await fileOne(signature(input(p)), undefined, call);
+  usd += one.usd;
+  const got = one.judged ? asCategory(filedFromResult(input(p), one.judged.result).category) : null;
+  outcomes.push({ id: p.id, expected: p.expected, got, also: got ? one.judged?.also ?? null : null, byRules: false });
 }
 
-console.log(useModel ? 'Full pipeline: rules, then the model\n' : 'Rules only (free). Add --model for the full pipeline.\n');
+console.log(useModel ? 'Full pipeline: each post described, then decided\n' : 'Keyword rules only (free). Add --model for the full pipeline.\n');
 console.log(report(score(outcomes), usd));
 
 /** Eval cases from a corrections file. Loaded at run time, so it is never bundled in. */
@@ -92,7 +72,7 @@ async function readCases(path: string | undefined): Promise<Labeled[]> {
   return cases;
 }
 
-async function call(endpoint: string, body: object): Promise<unknown> {
+async function call(endpoint: string, body: object): Promise<{ reply: unknown; status: number }> {
   const res = await fetch(`https://api.openai.com/v1/${endpoint}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
@@ -100,7 +80,7 @@ async function call(endpoint: string, body: object): Promise<unknown> {
   });
   if (!res.ok) {
     console.error(`OpenAI ${endpoint} ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    return null;
+    return { reply: null, status: res.status };
   }
-  return res.json();
+  return { reply: await res.json(), status: res.status };
 }

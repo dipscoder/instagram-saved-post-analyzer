@@ -49,7 +49,7 @@ Installing the extension opens the web app, whose empty library walks through th
 3. Press **Open your library** to go to the web app. It brings the library forward if it
    is already open in a tab.
 4. In the web app, press **Organise N posts**. It shows the most it can cost first and asks
-   you to confirm. Posts the free keyword rules can file cost nothing.
+   you to confirm. About $0.07 per 100 posts.
 
 ---
 
@@ -71,9 +71,10 @@ names as the saved feed, and only scrapes inside the saved grid. All three matte
 posts** and let it run to the end. A completed sweep of the full feed sees everything still
 saved, so the pill offers to remove anything it didn't find, after a second press.
 
-**2 — Organise (the web app, the part that costs).** Hashtag and keyword rules label
-whatever they can for nothing. Everything else goes to the model on the server in small
-batches, newest saved first, and **Stop** ends a run after the batch in flight. Every
+**2 — Organise (the web app, the part that costs).** Each post goes to the model on the
+server on its own, with its picture: one model describes it, a second picks its category
+from the post and that description, and the post is filed when they agree. Runs go newest
+saved first, and **Stop** ends a run after the posts in flight. Every
 summary is kept in a ledger keyed by the exact text the model was shown, so the same post
 is never paid for twice. Bringing older posts up to date (search by meaning, a reel's
 words) is a separate, optional offer under the main button, so the number you are asked to
@@ -185,9 +186,8 @@ scripts *by default*; the service worker calls
 to close that. The OpenAI key is not in the extension at all: it lives only in the server's
 secrets.
 
-**Indexing is cheapest-first, on the server.** Local hashtag/keyword rules → batched text
-analysis (25 posts per request) → a thumbnail, but only for posts with too little text, and
-a transcript for reels. The web app's How it works page walks through it with your own
+**Indexing reads each post alone, on the server.** A transcript for reels, then two models
+over the post and its picture: one describes it, one decides its category. The web app's How it works page walks through it with your own
 posts.
 
 ---
@@ -244,7 +244,7 @@ extension/public/
 
 extension/tools/
   make-icons.mjs           regenerates the icons (npm run icons -w extension)
-  verify.ts                328 regression checks across the critical flows
+  verify.ts                338 regression checks across the critical flows
 
 design/                    the source design docs this was built from
 
@@ -263,7 +263,7 @@ CLAUDE.md                  compact coding-agent orientation
 | `npm run build` | production bundle into `extension/dist/` |
 | `npm run watch` | rebuild on save |
 | `npm run typecheck` | `tsc` across every workspace |
-| `npm run verify` | run 328 pure-function regression checks |
+| `npm run verify` | run 338 pure-function regression checks |
 | `npm run icons -w extension` | regenerate `extension/public/icons/*.png` |
 
 ## Permissions, and why

@@ -30,6 +30,12 @@ export const CATEGORY_EMOJI: Readonly<Record<string, string>> = {
 /** For a post the AI could not place yet. */
 export const NO_CATEGORY_EMOJI = '🤔';
 
+/** The emoji beside a post's label: waiting, given up on, or its category's. */
+export function labelEmojiOf(post: { category: string | null; categorized_at: string | null; index_attempts?: number }): string {
+  if (post.categorized_at !== null) return emojiOf(post.category);
+  return (post.index_attempts ?? 0) >= 3 ? '⚠️' : '⏳';
+}
+
 /** The emoji for a category, or the not-sure one for none. */
 export function emojiOf(category: string | null | undefined): string {
   if (!category || category === UNCATEGORIZED) return NO_CATEGORY_EMOJI;

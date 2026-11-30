@@ -32,13 +32,14 @@ import { WEB_APP_URL } from '@saved-index/shared/config';
 import { validCollection } from '../src/background/collections';
 import {
   BadRequest,
+  AGREE_MIN_PROBABILITY,
   ALSO_MIN_PROBABILITY,
-  combine,
   costUsd,
   decisionsBody,
   DECISIONS_MODEL,
   MAX_POSTS,
   MIN_PROBABILITY,
+  judge,
   parseRequest,
   place,
   SPLIT_MIN_EACH,
@@ -48,7 +49,10 @@ import {
   readSummaries,
   salvageResults,
   summaryBody,
+  withNotes,
+  type Decision,
 } from '../../supabase/functions/analyze/decide';
+import { fileOne, inParallel, type Call } from '../../supabase/functions/analyze/file-one';
 import {
   changed,
   fromVerdictRow,
@@ -752,20 +756,75 @@ console.log('\nserver analysis');
 
   const summaries = readSummaries({ output_text: JSON.stringify({ results: [
     { id: 0, category: 'Travel', subcategory: 'Recipe', tags: ['pasta'], summary: 'Pasta.', confidence: 'high' },
-    { id: 1, category: 'Humor & Misc', subcategory: null, tags: ['cat'], summary: 'A cat.', confidence: 'high' },
   ] }) });
-  const combined = combine(req, decisions, summaries);
-  check('the Decisions API chooses the category', combined[0]?.category === 'Food & Recipes' && combined[0]?.confidence === 'high');
-  check('a subcategory from the category it chose is kept', combined[0]?.subcategory === 'Recipe');
-  check('an unsure post keeps its summary but no category',
-    combined[1]?.confidence === 'low' && combined[1]?.summary === 'A cat.');
-  check('the result files the post as Uncategorized',
-    filedFromResult(toRecord({ shortcode: 'S1', permalink: '', handle: 'cat', caption: 'lol', hashtags: [], thumbnailUrl: '', isVideo: false, durationSec: null, audioTrackName: null, altText: null, postedAt: null }), combined[1]!).category === null);
-  check('without a decision the summary call\'s own answer stands',
-    combine(req, new Map(), summaries)[0]?.category === 'Travel');
+  const judged = judge(decisions.get(0), summaries[0]);
+  check('a subcategory from the category the decision chose is kept', judged?.result.subcategory === 'Recipe', judged);
+  const unsureCat = judge(decisions.get(1), { id: 0, category: 'Travel', confidence: 'high', summary: 'A cat.', tags: ['cat'] });
+  check('a post the two readers disagree on keeps its summary but files as Uncategorized',
+    filedFromResult(toRecord({ shortcode: 'S1', permalink: '', handle: 'cat', caption: 'lol', hashtags: [], thumbnailUrl: '', isVideo: false, durationSec: null, audioTrackName: null, altText: null, postedAt: null }), unsureCat!.result).category === null &&
+      unsureCat?.result.summary === 'A cat.', unsureCat);
   check('an unreadable summary reply is no answers', readSummaries({ output_text: 'sorry' }).length === 0);
   check('the Decisions API bills input only',
     Math.abs(costUsd({ inputTokens: 1_000_000, outputTokens: 999 }, { inputTokens: 0, outputTokens: 0 }) - 0.1) < 1e-9);
+}
+
+console.log('\none post, two readers');
+{
+  const decision = (over: Partial<Decision>): Decision => ({ category: null, also: null, probability: 0.4, ranked: [], likely: [], ...over });
+  const notes = (category: string, confidence = 'high') => ({ id: 0, category, confidence, summary: 'Hinge texting tips', tags: ['hinge', 'dating'] });
+  const sure = judge(decision({ category: 'Food & Recipes', probability: 0.9 }), notes('Relationships & Dating'));
+  check('a clear decision files the post, whatever the first reader thought', sure?.result.category === 'Food & Recipes' && sure.result.confidence === 'high', sure);
+  const agreed = judge(
+    decision({ likely: [{ value: 'Relationships & Dating', probability: 0.45 }, { value: 'Humor & Misc', probability: 0.3 }], ranked: ['Relationships & Dating', 'Humor & Misc'] }),
+    notes('Relationships & Dating', 'medium'),
+  );
+  check('an unsure decision that gives the first reader\'s category enough weight files it there',
+    agreed?.result.category === 'Relationships & Dating' && agreed.also === 'Humor & Misc' && agreed.result.confidence === 'medium', agreed);
+  const apart = judge(
+    decision({ likely: [{ value: 'Travel', probability: 0.5 }, { value: 'Food & Recipes', probability: AGREE_MIN_PROBABILITY - 0.05 }], ranked: ['Travel'] }),
+    notes('Food & Recipes'),
+  );
+  check('two readers who disagree leave the post for you, with both of their picks suggested',
+    apart?.result.category === undefined && apart.result.confidence === 'low' && apart.ranked.join() === 'Travel,Food & Recipes' && apart.also === null, apart);
+  check('with only the first reader, its own confidence decides',
+    judge(undefined, notes('Travel'))?.result.category === 'Travel' && judge(undefined, notes('Travel', 'low'))?.result.category === undefined);
+  check('with neither reader the post has failed', judge(undefined, undefined) === null);
+  check('the summary and tags come from the first reader', sure?.result.summary === 'Hinge texting tips' && sure.result.tags?.join() === 'hinge,dating');
+  check('the second reader sees the notes but not the first reader\'s category',
+    withNotes('post', notes('Relationships & Dating')).includes('Hinge texting tips') && !withNotes('post', notes('Relationships & Dating')).includes('Relationships'));
+  check('no notes leave the post as it is', withNotes('post', undefined) === 'post');
+
+  const seen: { endpoint: string; body: string }[] = [];
+  const fake: Call = async (endpoint, body) => {
+    seen.push({ endpoint, body: JSON.stringify(body) });
+    if (endpoint === 'responses') {
+      return { status: 200, reply: { output_text: JSON.stringify({ id: 0, category: 'Relationships & Dating', confidence: 'medium', summary: 'Awkward Hinge chat', tags: ['hinge'] }), usage: { input_tokens: 1_000, output_tokens: 100 } } };
+    }
+    return { status: 200, reply: { answers: [{ type: 'choice', name: 'post_0', choice: 'Humor & Misc', probabilities: [
+      { value: 'Humor & Misc', probability: 0.5 }, { value: 'Relationships & Dating', probability: 0.4 },
+    ] }], usage: { input_tokens: 800, output_tokens: 0 } } };
+  };
+  const one = await fileOne('@reelrestock | caption: une photo de groupe ratée', 'data:image/webp;base64,AAAA', fake);
+  check('a post is described first, then decided with the notes', seen.map((c) => c.endpoint).join() === 'responses,decisions' && seen[1]!.body.includes('Awkward Hinge chat'), seen);
+  check('both readers see the picture', seen.every((c) => c.body.includes('data:image/webp;base64,AAAA')));
+  check('each call carries exactly one post', seen[1]!.body.match(/"name":"post_/g)?.length === 1);
+  check('a joke about dating that both readers half agree on is filed as dating, also funny',
+    one.judged?.result.category === 'Relationships & Dating' && one.judged.also === 'Humor & Misc', one.judged);
+  check('one post\'s cost is both calls', Math.abs(one.usd - (1_000 * 0.2 + 100 * 1.2 + 800 * 0.1) / 1_000_000) < 1e-12, one.usd);
+  const failing: Call = async () => ({ status: 429, reply: null });
+  const none = await fileOne('x', undefined, failing);
+  check('a post neither reader answered fails alone, and a rate limit is not its fault', none.judged === null && none.busy);
+
+  let live = 0;
+  let peak = 0;
+  const order = await inParallel([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+    live++;
+    peak = Math.max(peak, live);
+    await new Promise((r) => setTimeout(r, 5));
+    live--;
+    return n * 2;
+  });
+  check('posts are filed a few at a time, in order', peak === 3 && order.join() === '2,4,6,8,10,12,14', { peak, order });
 }
 
 console.log('\nvideo frames');
@@ -883,13 +942,12 @@ console.log('\nserver sorting');
   const blank = row({ shortcode: 'B' });
   const done = row({ shortcode: 'D', caption: textual.caption, categorized_at: '2026-11-19T10:00:00Z', embedded_at: '2026-11-19T10:00:01Z' });
   const plan = planSort([textual, ruled, picture, blank, done]);
-  check('an already sorted post is never sent again', ![...plan.text, ...plan.vision, ...plan.unreadable].some((r) => r.shortcode === 'D') && !plan.ruled.some((r) => r.row.shortcode === 'D'));
-  check('keyword rules file a post for free', plan.ruled.length === 1 && plan.ruled[0]!.row.shortcode === 'R', plan.ruled);
-  check('a post with text goes to the text batch', plan.text.map((r) => r.shortcode).join() === 'T');
-  check('a post with only a stored thumbnail goes to vision', plan.vision.map((r) => r.shortcode).join() === 'P');
-  check('a post with neither is reported, not billed', plan.unreadable.map((r) => r.shortcode).join() === 'B');
+  check('an already sorted post is never sent again', ![...plan.file, ...plan.unreadable].some((r) => r.shortcode === 'D'));
+  check('every post goes to the model, even one the keyword rules would match (a caption can lie)',
+    plan.file.map((r) => r.shortcode).join() === 'T,R,P', plan);
+  check('a post with neither words nor a picture is reported, not billed', plan.unreadable.map((r) => r.shortcode).join() === 'B');
   const many = planSort(Array.from({ length: 6 }, (_, i) => row({ shortcode: `V${i}`, thumbnail_stored: true })));
-  check('at most four vision posts per request', many.vision.length === 4 && many.unreadable.length === 2);
+  check('pictures no longer limit a request: every post is filed with its own', many.file.length === 6 && many.unreadable.length === 0);
 
   const post = toRecord({
     shortcode: 'T', permalink: '', handle: '@cafe.oshi', caption: textual.caption, hashtags: [],
@@ -922,7 +980,7 @@ console.log('\nserver sorting');
     unsure({ shortcode: 'E', caption: '' }),
   ]);
   check('suggestions are asked only for unsure posts never asked, and not the user\'s own choice',
-    asked.text.map((r) => r.shortcode).join() === 'U' && asked.vision.map((r) => r.shortcode).join() === 'P' && asked.unreadable.map((r) => r.shortcode).join() === 'E', asked);
+    asked.ask.map((r) => r.shortcode).join() === 'U,P' && asked.unreadable.map((r) => r.shortcode).join() === 'E', asked);
   let refused = 0;
   const bads = [{}, { shortcodes: [] }, { shortcodes: ['a/b'] }, { shortcodes: Array(MAX_SORT_POSTS + 1).fill('A') },
     { shortcodes: ['A', 'B'], refile: true }, { shortcodes: ['A'], refile: 'yes' }, { shortcodes: ['A'], refile: true, suggest: true },
@@ -934,20 +992,19 @@ console.log('\nserver sorting');
 
   // Index again: one post the user asked for by hand goes to the model, whatever it holds.
   const again = planSort([ruled, done], { refile: true });
-  check('Index again sends a filed post to the model, not the keyword rules',
-    again.ruled.length === 0 && again.text.map((r) => r.shortcode).join() === 'R,D' && again.embedOnly.length === 0, again);
+  check('Index again sends a filed post to the model',
+    again.file.map((r) => r.shortcode).join() === 'R,D' && again.embedOnly.length === 0, again);
   const givenUpRow = row({ shortcode: 'G', caption: textual.caption, index_attempts: MAX_ATTEMPTS });
-  check('Index again tries a post that was given up on', planSort([givenUpRow], { refile: true }).text.length === 1);
+  check('Index again tries a post that was given up on', planSort([givenUpRow], { refile: true }).file.length === 1);
   // Organise again, over many posts: filed before the run started, and never the user's own choice.
   const start = '2026-11-26T12:00:00.000Z';
   const old = row({ shortcode: 'O', caption: textual.caption, categorized_at: '2026-11-19T10:00:00+00:00', embedded_at: '2026-11-19T10:00:01Z' });
   const mine = { ...old, shortcode: 'Y', model_used: 'you' };
   const fresh = { ...old, shortcode: 'F', categorized_at: '2026-11-26T12:00:05+00:00' };
   const rerun = planSort([old, mine, fresh, ruled], { againBefore: start });
-  check('Organise again sends posts filed before the run to the model, rules included',
-    rerun.text.map((r) => r.shortcode).join() === 'O' && rerun.ruled.map((r) => r.row.shortcode).join() === 'R', rerun);
+  check('Organise again sends posts filed before the run to the model', rerun.file.map((r) => r.shortcode).join() === 'O,R', rerun);
   check('Organise again never refiles a category the user chose, or a post the run already filed',
-    ![...rerun.text, ...rerun.vision].some((r) => r.shortcode === 'Y' || r.shortcode === 'F'));
+    !rerun.file.some((r) => r.shortcode === 'Y' || r.shortcode === 'F'));
   check('Organise again stops at the time the user confirmed', !fileAgain(old, '2026-11-19T09:00:00Z') && fileAgain(old, start));
   check('an Organise again request keeps its start time', parseSortRequest({ shortcodes: ['A'], againBefore: start }).againBefore === start);
   let refusedAgain = 0;
@@ -989,12 +1046,12 @@ console.log('\nanalysis v2');
     row({ shortcode: 'OLD', categorized_at: '2026-11-19T10:00:00Z', summary: 'kyoto in three days' }),
     row({ shortcode: 'NOW', categorized_at: '2026-11-19T10:00:00Z', embedded_at: '2026-11-19T10:00:01Z' }),
   ]);
-  check('a thin caption with a stored picture goes to vision', plan.vision.map((r) => r.shortcode).join() === 'THIN', plan);
+  check('a thin caption with a stored picture is filed', plan.file.map((r) => r.shortcode).join() === 'THIN', plan);
   check('a filed post without an embedding is only embedded', plan.embedOnly.map((r) => r.shortcode).join() === 'OLD');
   check('a filed and embedded post is left alone',
-    ![...plan.text, ...plan.vision, ...plan.embedOnly, ...plan.unreadable].some((r) => r.shortcode === 'NOW'));
+    ![...plan.file, ...plan.embedOnly, ...plan.unreadable].some((r) => r.shortcode === 'NOW'));
   const noPicture = planSort([row({ shortcode: 'T', caption: thin.caption, hashtags: thin.hashtags, thumbnail_stored: false })]);
-  check('a thin caption without a stored picture still goes by text', noPicture.text.length === 1);
+  check('a thin caption without a stored picture still goes by its words', noPicture.file.length === 1);
 
   const fields = embeddingFields(row({ caption: 'Fushimi Inari at dawn', hashtags: ['japan'] }), {
     category: 'Travel', subcategory: 'City guides', tags: ['kyoto', 'temples'], summary: 'Three days in Kyoto',
@@ -1032,7 +1089,8 @@ console.log('\nhow indexing works page');
     PIPELINE.decisionsModel === DECISIONS_MODEL && PIPELINE.summaryModel === SUMMARY_MODEL && PIPELINE.embeddingModel === EMBEDDING_MODEL);
   check('the page gives the server\'s confidence floor and batch size', PIPELINE.minProbability === MIN_PROBABILITY && PIPELINE.batchSize === MAX_POSTS);
   check('the page gives the server\'s Also in and split-vote thresholds',
-    PIPELINE.alsoProbability === ALSO_MIN_PROBABILITY && PIPELINE.splitEach === SPLIT_MIN_EACH && PIPELINE.splitTotal === SPLIT_MIN_TOTAL);
+    PIPELINE.alsoProbability === ALSO_MIN_PROBABILITY && PIPELINE.splitEach === SPLIT_MIN_EACH && PIPELINE.splitTotal === SPLIT_MIN_TOTAL &&
+      PIPELINE.agreeProbability === AGREE_MIN_PROBABILITY);
   const million = { inputTokens: 1_000_000, outputTokens: 0 };
   const none = { inputTokens: 0, outputTokens: 0 };
   check('the page quotes the prices the server bills by',
@@ -1077,11 +1135,11 @@ console.log('\nreel transcripts');
   check('at most four reels are transcribed per request', pickTranscribe(fresh).length === MAX_TRANSCRIBE_POSTS && MAX_TRANSCRIBE_POSTS === 4);
   const waiting = planSort(fresh);
   check('a reel waiting for its transcript is not filed blind',
-    waiting.waiting.length === 6 && waiting.text.length + waiting.vision.length + waiting.ruled.length === 0, waiting);
+    waiting.waiting.length === 6 && waiting.file.length === 0, waiting);
   const heard = planSort([row({ shortcode: 'H', transcript: 'Today I am showing you how to make a proper Neapolitan pizza dough at home', transcribed_at: 'x', thumbnail_stored: false })]);
-  check('a transcript alone is enough to file from text', heard.text.map((r) => r.shortcode).join() === 'H', heard);
+  check('a transcript alone is enough to file from', heard.file.map((r) => r.shortcode).join() === 'H', heard);
   const silent = planSort([row({ shortcode: 'Q', transcript: '', transcribed_at: 'x' })]);
-  check('a silent reel falls back to its picture', silent.vision.map((r) => r.shortcode).join() === 'Q', silent);
+  check('a silent reel is filed from its picture', silent.file.map((r) => r.shortcode).join() === 'Q', silent);
 
   const base: FilingInput = { handle: '@a', caption: 'pizza', hashtags: [], altText: null, isVideo: true, durationSec: 30, audioTrackName: null };
   check('a post without a transcript hashes as it always did', signature(base) === signature({ ...base, transcript: null }) && signature(base) === signature({ ...base, transcript: '  ' }));
@@ -1120,7 +1178,7 @@ console.log('\nindexing failures');
   });
   const caption = 'A slow Sunday walk along the canal, thinking about nothing much';
   const plan = planSort([row({ shortcode: 'G', caption, index_attempts: MAX_ATTEMPTS }), row({ shortcode: 'T', caption, index_attempts: 2 })]);
-  check('a post that failed three times is never sent again', plan.skipped.map((r) => r.shortcode).join() === 'G' && plan.text.map((r) => r.shortcode).join() === 'T', plan);
+  check('a post that failed three times is never sent again', plan.skipped.map((r) => r.shortcode).join() === 'G' && plan.file.map((r) => r.shortcode).join() === 'T', plan);
   const filed = planSort([row({ shortcode: 'F', caption, index_attempts: MAX_ATTEMPTS, categorized_at: 'x' })]);
   check('a filed post is still embedded whatever its failures', filed.embedOnly.length === 1);
   check('a given-up reel is not transcribed',
@@ -1173,6 +1231,7 @@ console.log('\nweb app address');
   const places: Place[] = [
     { view: { kind: 'all' }, query: '', post: null },
     { view: { kind: 'needs-look' }, query: '', post: 'C1a_b-2' },
+    { view: { kind: 'needs-look', part: 'failed' }, query: '', post: null },
     { view: { kind: 'category', name: 'Food & Recipes' }, query: 'pasta recipe', post: null },
     { view: { kind: 'collection', id: '17912345678' }, query: 'tokyo & café?', post: 'XYZ' },
   ];

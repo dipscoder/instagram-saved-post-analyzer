@@ -294,13 +294,21 @@ function reads each post with the caller's own session, files it, and writes the
 with `apply_verdicts`. The extension used to index with the user's own key, through a local
 run queue; that path was removed in Phase 42.
 
-- **Two calls per batch, sent together.** The Decisions API (`gpt-6-luna`) picks each
-  post's category from the fixed taxonomy plus `unknown`, with a probability; below 0.6 the
-  post is filed as Uncategorized. A runner-up at 0.25 or more is kept as `also_category`
-  ("Also in"), so a post about two things shows up under both; and a close split (the top
-  two each at 0.3 or more, together 0.8 or more) is filed under both rather than neither. The filing prompt (`shared/src/filing.ts`) writes the summary, tags and subcategory with `gpt-5.6-luna`, and
-  its subcategory is kept only when it belongs to the chosen category. A batch fails only
-  if both calls fail; either one answering is a usable result.
+- **Each post alone, with its picture, read twice** (`analyze/file-one.ts`, rules in
+  `analyze/decide.ts`). Posts used to go 25 to one request, and the category call mixed
+  neighbours up (a dating-app post came back as Food beside a cafe guide); and captions
+  lie (reposts paste viral text over any video), so the stored thumbnail goes with every
+  post, not only thin ones. First the filing prompt (`shared/src/filing.ts`, `gpt-5.6-luna`)
+  describes the post: summary, tags, subcategory and a category. Then the Decisions API
+  (`gpt-6-luna`) gives every category a probability, from the post, its picture and those
+  notes (not the first reader's category). `judge` files: 0.6 or more files the post, with a
+  runner-up at 0.25 or more as `also_category` ("Also in"); a close split (the top two each
+  0.3 or more, together 0.8 or more) files under both, the first reader's pick leading;
+  an unsure decision that still gives the first reader's category 0.3 or more means the two
+  agree, and it is filed there. Otherwise the post goes to Needs a category with both
+  readers' picks as suggestions. Up to 8 posts are filed at once, so one slow or refused
+  post fails only itself. The free keyword rules no longer file anything on the server: a
+  caption alone can be about something else.
 - **The caller's own session does the database work.** The function checks the caller with
   `/auth/v1/user`, then reads `public.usage` and calls `record_usage` with that session, so
   Row Level Security applies and no service-role key exists anywhere. `record_usage` only
@@ -323,24 +331,14 @@ left out of Index until it changes or the user presses Try again.
 
 ## 4. Categorisation — cheapest thing that works
 
-Three tiers, in cost order. A post that settles at tier 1 never reaches tier 2.
+Every post is filed by the model, on its own, with its caption, hashtags, handle, a
+reel's transcript and its stored thumbnail at low detail (about 85 image tokens). This
+used to be three cheaper tiers: keyword rules, then 25 posts per text request, then the
+picture only for an empty caption. On a real library that saved a fraction of a cent per
+post and filed dating posts as Food, because neighbours in a batch bled into each other
+and captions were believed over pictures. About $0.0007 a post buys getting it right.
 
-**Tier 1 — deterministic pre-pass** (`taxonomy.ts`, free, instant).
-Hashtag and keyword rules against the fixed taxonomy. A post matches only when its
-winning category clears both a score floor and a margin over the runner-up — a weak or
-ambiguous match falls through to the LLM rather than being guessed at.
-
-**Tier 2 — text** (`supabase/functions/sort/`, prompt in `shared/src/filing.ts`).
-Caption + hashtags + handle, batched **25 posts per request**, JSON-only response with
-fixed keys. Text tokens are ~1/50th the cost of image tokens, so this is where the bulk
-of posts should land.
-
-**Tier 3 — vision fallback.**
-Only when the caption is empty or under **15 characters**. Sends the *smallest available*
-thumbnail — image tokens dominate cost, and a 150px thumbnail is enough to tell a recipe
-from a gym reel.
-
-Reels add their transcript to the text, as described above.
+The keyword rules (`taxonomy.ts`) are still used by the free `npm run eval` baseline.
 
 **Accuracy.** The prompt carries each category's subcategory list, which turns that field
 from free text into a closed vocabulary. Every post is described with its handle, caption,

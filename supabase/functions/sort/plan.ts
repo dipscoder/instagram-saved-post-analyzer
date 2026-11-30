@@ -9,11 +9,8 @@
  */
 
 import {
-  filedByRules,
   filedFromResult,
-  hasTextSignal,
   LEDGER_VERSION,
-  needsPicture,
   signature,
   type Filed,
   type FilingInput,
@@ -22,11 +19,11 @@ import {
 import type { EmbeddingFields } from '@saved-index/shared/embedding';
 import { MAX_TRANSCRIBE_POSTS, needsTranscript } from '@saved-index/shared/transcript';
 import { hashText } from '@saved-index/shared/hash';
-import { classifyByRules, RULES_HASH, TAXONOMY_HASH } from '@saved-index/shared/taxonomy';
+import { RULES_HASH, TAXONOMY_HASH } from '@saved-index/shared/taxonomy';
 
-/** One request's posts, and of those, how many may need a picture. */
+/** One request's posts. Each is filed with its own two calls, these many at once. */
 export const MAX_SORT_POSTS = 25;
-export const MAX_VISION_POSTS = 4;
+export const FILE_CONCURRENCY = 8;
 /** Failed attempts after which a post is left out until it changes or the user retries. */
 export const MAX_ATTEMPTS = 3;
 
@@ -154,15 +151,11 @@ export function hasAnyText(row: SortRow): boolean {
 }
 
 export interface SortPlan {
-  /** Filed for free by the keyword rules. */
-  ruled: { row: SortRow; filed: Filed }[];
-  /** Filed from their text in one batch. */
-  text: SortRow[];
-  /** Little or no usable text: filed from text and the stored thumbnail, one call each. */
-  vision: SortRow[];
+  /** Filed by the model, one post at a time, each with its picture when one is stored. */
+  file: SortRow[];
   /** Already filed, but not yet searchable by meaning: embedded only. */
   embedOnly: SortRow[];
-  /** Neither text nor a stored thumbnail: nothing to file from. */
+  /** Neither text nor a stored picture: nothing to file from. */
   unreadable: SortRow[];
   /** Reels still waiting for a transcript: left for a later request rather than filed blind. */
   waiting: SortRow[];
@@ -172,17 +165,19 @@ export interface SortPlan {
 
 /**
  * Splits a request's posts by how they will be filed. A post already sorted is only
- * embedded if it is not searchable by meaning yet, never filed again,
- * so a request sent twice bills nothing the second time.
+ * embedded if it is not searchable by meaning yet, never filed again, so a request sent
+ * twice bills nothing the second time.
  *
  * `refile` is the one exception, a single post the user asked for by hand: it goes to the
- * model whatever it holds. Not to the keyword rules, which would give back the very
- * answer the user is asking to replace. `againBefore` does the same for a confirmed
- * Organise again run, but only for posts filed before it started and never over the
- * user's own choice, so sending a batch twice still bills once.
+ * model whatever it holds. `againBefore` does the same for a confirmed Organise again run,
+ * but only for posts filed before it started and never over the user's own choice, so
+ * sending a batch twice still bills once.
+ *
+ * Every post goes to the model. The free keyword rules used to file some first, from the
+ * caption alone, and a caption can be about something else entirely.
  */
 export function planSort(rows: SortRow[], { refile = false, againBefore = null as string | null } = {}): SortPlan {
-  const plan: SortPlan = { ruled: [], text: [], vision: [], embedOnly: [], unreadable: [], waiting: [], skipped: [] };
+  const plan: SortPlan = { file: [], embedOnly: [], unreadable: [], waiting: [], skipped: [] };
   for (const row of rows) {
     const again = refile || fileAgain(row, againBefore);
     if (!refile && givenUp(row) && !row.categorized_at) {
@@ -197,11 +192,7 @@ export function planSort(rows: SortRow[], { refile = false, againBefore = null a
       if (!row.embedded_at) plan.embedOnly.push(row);
       continue;
     }
-    const input = toInput(row);
-    const hit = again ? null : classifyByRules(input);
-    if (hit) plan.ruled.push({ row, filed: filedByRules(input, hit) });
-    else if (needsPicture(input) && row.thumbnail_stored && plan.vision.length < MAX_VISION_POSTS) plan.vision.push(row);
-    else if (hasTextSignal(input)) plan.text.push(row);
+    if (hasAnyText(row) || row.thumbnail_stored) plan.file.push(row);
     else plan.unreadable.push(row);
   }
   return plan;
@@ -222,9 +213,8 @@ export function isUnsure(row: Pick<SortRow, 'categorized_at' | 'category'>): boo
 }
 
 export interface SuggestPlan {
-  text: SortRow[];
-  /** Too little text: asked about with their stored thumbnail, one call each. */
-  vision: SortRow[];
+  /** Asked about one at a time, each with its picture when one is stored. */
+  ask: SortRow[];
   /** Nothing to ask from: recorded as asked, with no suggestions, and never billed. */
   unreadable: SortRow[];
 }
@@ -235,12 +225,10 @@ export interface SuggestPlan {
  * the second time, because the first one recorded an answer for every post it asked about.
  */
 export function planSuggest(rows: SortRow[]): SuggestPlan {
-  const plan: SuggestPlan = { text: [], vision: [], unreadable: [] };
+  const plan: SuggestPlan = { ask: [], unreadable: [] };
   for (const row of rows) {
     if (!isUnsure(row) || row.model_used === 'you' || Array.isArray(row.suggestions)) continue;
-    const input = toInput(row);
-    if (needsPicture(input) && row.thumbnail_stored && plan.vision.length < MAX_VISION_POSTS) plan.vision.push(row);
-    else if (hasAnyText(row)) plan.text.push(row);
+    if (hasAnyText(row) || row.thumbnail_stored) plan.ask.push(row);
     else plan.unreadable.push(row);
   }
   return plan;

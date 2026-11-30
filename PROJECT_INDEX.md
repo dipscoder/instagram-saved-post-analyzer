@@ -33,13 +33,13 @@ copying the same explanation into all four.
   Edge Functions) and `web/`. OpenAI is the only model provider; its key lives only in the
   Edge Functions' secrets. `npm run deploy` deploys every function.
 - Saved-post capture is restricted by route, payload context, and DOM scope.
-- Indexing runs on the server: keyword rules first, then the Decisions API for the category
-  and a summary model for the rest, a thumbnail when the text is too thin, and a transcript
-  for reels. Every run is quoted and confirmed, failures are recorded, and a daily cap
+- Indexing runs on the server, one post at a time with its picture: a summary model
+  describes it, the Decisions API decides its category from the post and those notes, and
+  `judge` files it when they agree. Reels are transcribed first. Every run is quoted and confirmed, failures are recorded, and a daily cap
   bounds spend.
 - Posts and verdicts live in IndexedDB and mirror to the Supabase account. The extension
   pulls each verdict filed on the server so its uploads never carry an older category.
-- The regression suite currently contains **328 checks**. It does not replace a live
+- The regression suite currently contains **338 checks**. It does not replace a live
   Instagram smoke test.
 
 ## Code map by question

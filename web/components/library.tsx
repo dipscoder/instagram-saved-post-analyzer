@@ -26,10 +26,12 @@ import {
   PAGE_SIZE,
   signThumbnails,
   type Facets,
+  type NeedsPart,
   type Post,
   type View,
 } from '@/lib/library';
 import { emojiOf } from '@/lib/emoji';
+import { cn } from '@/lib/utils';
 import { placeFrom, searchOf, type Place } from '@/lib/url-state';
 
 /** One loaded view: what it shows and whether more pages exist. */
@@ -44,7 +46,7 @@ interface Entry {
 }
 
 function viewKey(view: View, query: string): string {
-  const id = view.kind === 'category' ? view.name : view.kind === 'collection' ? view.id : '';
+  const id = view.kind === 'category' ? view.name : view.kind === 'collection' ? view.id : view.kind === 'needs-look' ? (view.part ?? '') : '';
   return `${view.kind}:${id}|${query.trim().toLowerCase()}`;
 }
 
@@ -61,6 +63,21 @@ function title(view: View, facets: Facets | null): string {
   }
 }
 
+/** How many posts are in one part of Needs a category, or all of it. */
+function partCount(part: NeedsPart | undefined, facets: Facets): number {
+  if (part === 'failed') return facets.failed;
+  if (part === 'new') return facets.unsorted;
+  if (part === 'unsure') return facets.needsLook - facets.unsorted - facets.failed;
+  return facets.needsLook;
+}
+
+const PARTS: { part: NeedsPart | undefined; label: string }[] = [
+  { part: undefined, label: 'All' },
+  { part: 'unsure', label: 'AI wasn’t sure' },
+  { part: 'failed', label: 'Couldn’t organise' },
+  { part: 'new', label: 'Not organised yet' },
+];
+
 /** How many posts the sidebar says a view holds, when it is a plain view with no search. */
 function expected(view: View, facets: Facets | null): number | null {
   if (!facets) return null;
@@ -68,7 +85,7 @@ function expected(view: View, facets: Facets | null): number | null {
     case 'all':
       return facets.total;
     case 'needs-look':
-      return facets.needsLook;
+      return partCount(view.part, facets);
     case 'category':
       return facets.categories.find((c) => c.key === view.name)?.count ?? null;
     case 'collection':
@@ -376,7 +393,27 @@ export function Library({ session }: { session: Session }) {
                   quiet={debounced !== ''}
                   onSorted={refresh}
                   onTriage={() => setTriageOpen(true)}
+                  onShowFailed={() => setView({ kind: 'needs-look', part: 'failed' })}
                 />
+              )}
+
+              {/* Needs a category holds three different kinds of post; each is one press away. */}
+              {view.kind === 'needs-look' && facets && !debounced && (
+                <div className="-mx-1 mb-5 flex flex-wrap gap-1.5">
+                  {PARTS.filter(({ part }) => !part || partCount(part, facets) > 0).map(({ part, label }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => setView(part ? { kind: 'needs-look', part } : { kind: 'needs-look' })}
+                      className={cn(
+                        'h-7 rounded-full border px-3 text-[12px] transition-colors',
+                        (view.part ?? undefined) === part ? 'border-foreground bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {label} <span className="tabular-nums opacity-70">{partCount(part, facets)}</span>
+                    </button>
+                  ))}
+                </div>
               )}
 
               {entry?.error && <p className="mb-5 rounded-md border border-destructive/30 p-3 text-sm text-destructive">{entry.error}</p>}
@@ -426,7 +463,17 @@ export function Library({ session }: { session: Session }) {
                       exit={{ opacity: 0, scale: 0.96 }}
                       transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
                     >
-                      <PostCard post={p} thumb={knownThumbnail(p)} eager={i < 10} active={p.shortcode === openShortcode} onOpen={() => setOpen(p)} />
+                      <PostCard
+                        post={p}
+                        thumb={knownThumbnail(p)}
+                        eager={i < 10}
+                        active={p.shortcode === openShortcode}
+                        onOpen={() => setOpen(p)}
+                        onMoved={(filing) => {
+                          setOpen((o) => (o?.shortcode === p.shortcode ? { ...o, ...filing, categorized_at: new Date().toISOString() } : o));
+                          refresh();
+                        }}
+                      />
                     </motion.div>
                   ))}
                 </AnimatePresence>

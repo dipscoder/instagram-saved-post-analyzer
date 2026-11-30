@@ -1,4 +1,4 @@
-import { needsPicture, SERVER_QUOTE_USD_PER_POST, SUGGEST_QUOTE_USD_PER_POST } from '@saved-index/shared/filing';
+import { SERVER_QUOTE_USD_PER_POST, SUGGEST_QUOTE_USD_PER_POST } from '@saved-index/shared/filing';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@saved-index/shared/config';
 import { EMBED_QUOTE_USD_PER_POST } from '@saved-index/shared/embedding';
 import { MAX_TRANSCRIBE_POSTS, needsTranscript, transcribeQuoteUsd } from '@saved-index/shared/transcript';
@@ -127,24 +127,28 @@ export async function indexOne(shortcode: string, refile: boolean): Promise<bool
   return reply.sorted > 0;
 }
 
+/** Posts per request to the `sort` function. Each is filed alone, so a request takes about as long as its slowest post. */
+export const POSTS_PER_REQUEST = 8;
+
 /**
- * Requests for the server: reels to transcribe and posts that need their picture go 4 at
- * a time, everything else 25 at a time, matching the limits the `sort` function
- * enforces. Both sides decide with the same `needsTranscript` and `needsPicture`, so no
- * reel or picture is left waiting for want of room in a request.
+ * Requests for the server: reels still to transcribe go 4 at a time, matching the limit
+ * the `sort` function enforces, and everything else POSTS_PER_REQUEST at a time. Both sides
+ * decide with the same `needsTranscript`, so no reel is left waiting for want of room.
  */
 export function sortBatches(posts: Unsorted[]): string[][] {
   const reels = posts.filter(needsTranscript);
   const rest = posts.filter((p) => !reels.includes(p));
-  const vision = rest.filter((p) => needsPicture({ caption: p.caption ?? '', hashtags: p.hashtags ?? [], altText: p.alt_text }));
-  const text = rest.filter((p) => !vision.includes(p));
   const chunk = (list: Unsorted[], size: number) =>
     Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size).map((p) => p.shortcode));
-  return [...chunk(text, 25), ...chunk(reels, MAX_TRANSCRIBE_POSTS), ...chunk(vision, 4)];
+  return [...chunk(rest, POSTS_PER_REQUEST), ...chunk(reels, MAX_TRANSCRIBE_POSTS)];
 }
 
 export interface SortReply {
   sorted: number;
+  /** Of those, filed with no category: they need the user. */
+  unsure: number;
+  /** Of those, filed under a second category too. */
+  twoCategories: number;
   /** Posts given suggested categories, in a suggestions request. */
   suggested: number;
   embedded: number;
@@ -226,5 +230,5 @@ export async function sortBatch(
       res.status === 404 ? 'Indexing is not set up on the server yet. Deploy the sort function.' : (body.error ?? `Indexing failed (${res.status}).`);
     throw new SortError(message, res.status);
   }
-  return { sorted: body.sorted ?? 0, suggested: body.suggested ?? 0, embedded: body.embedded ?? 0, transcribed: body.transcribed ?? 0, unreadable: body.unreadable ?? [], failed: body.failed ?? [], usd: body.usd ?? 0 };
+  return { sorted: body.sorted ?? 0, unsure: body.unsure ?? 0, twoCategories: body.twoCategories ?? 0, suggested: body.suggested ?? 0, embedded: body.embedded ?? 0, transcribed: body.transcribed ?? 0, unreadable: body.unreadable ?? [], failed: body.failed ?? [], usd: body.usd ?? 0 };
 }
