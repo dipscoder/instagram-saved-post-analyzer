@@ -528,6 +528,22 @@ Needs a category, and "1 post couldn't be organised" with no way to reach it.
 - [x] Every run ends with a summary: filed, also in a second category, need you, failed
 - [ ] After Re-organise all, sample again and see how many still need a category
 
+## Phase 52 — A calmer library, on every screen (2026-11-30)
+Checked after Re-organise all: 291 of 293 posts filed, 8 unsure (from 51), about 96% right
+on a strict read of every summary.
+- [x] The offers card above the grid is gone: **Organise N new** beside the title, every
+      other run in its menu, and the price asked in a dialog (a bottom sheet on a phone)
+- [x] A run is one slim line with progress and Stop, then a one-line summary
+- [x] Needs a category: chips with a one-line hint, Sort one by one beside them, Try them
+      all again under Couldn't organise; the sidebar stays lit in every part
+- [x] The post panel slides out when closed (it used to vanish); swipe its picture for the
+      next post; panels pad past the phone's home bar
+- [x] Help is a panel: six short answers, the keyboard, How organising works
+- [x] Settings: Light / Dark / Match device, Needs a category count, plain spend line,
+      Clear library in its own danger box
+- [x] Phone: sticky category chips that keep the chosen one in view, no count flicker,
+      category menu chevron visible on touch, search placeholder no longer cut off
+
 ## Not done — needs the user
 
 - [ ] **Revoke the committed OpenAI key.** A real key exists in repository history,

@@ -1,10 +1,12 @@
 'use client';
 
+import { X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import Link from 'next/link';
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Button } from '@/components/ui/button';
-import { NO_CATEGORY, type Facets } from '@/lib/library';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { useToast } from '@/components/ui/toast';
+import { NO_CATEGORY } from '@/lib/library';
 import {
   againQuoteUsd,
   fetchAgain,
@@ -12,7 +14,6 @@ import {
   fetchUnsuggested,
   isAgain,
   isTransient,
-  priceLabel,
   quoteUsd,
   retryFailed,
   runKind,
@@ -75,63 +76,55 @@ async function listFor(run: RunKind): Promise<Run[]> {
   return (await fetchUnsorted()).filter((p) => runKind(p) === run);
 }
 
-/** What the library's Organise menu can ask the panel to start. */
+/** What the Organise button and its menu ask the panel to start. */
 export interface SortPanelHandle {
   quote: (run: RunKind) => void;
 }
 
 /**
- * Organises posts on the server. The main button only ever counts posts never organised;
- * bringing older posts up to date (search by meaning, a reel's words) is a separate,
- * optional offer, so the number a user is asked to pay for does not grow when nothing new
- * was saved. Organise again (Needs a category, or everything) is asked for from the
- * library's Organise menu, and replaces answers already paid for, so it says so.
- *
- * Nothing is spent until the second press, which shows the most it can cost and cannot be
- * hit by a double-click. A run goes in small batches, newest saved first, and Stop ends it
- * after the batch in flight. While nothing is running and nothing needs doing, the panel
- * takes no room at all.
+ * Runs organising on the server, and takes no room on the page until asked. Asking (the
+ * Organise button) opens a short question with the most the run can cost; nothing is spent
+ * until its second press, which cannot be hit by a double-click. While a run goes, one slim
+ * line under the title shows its progress and Stop; when it ends, the same line says what
+ * happened and links to whatever needs the user.
  */
 export function SortPanel({
   ref,
-  facets,
-  showUnsure,
-  quiet,
   onSorted,
+  onRunning,
   onTriage,
   onShowFailed,
 }: {
   ref?: Ref<SortPanelHandle>;
-  facets: Facets;
-  /** The view is Needs a category: offer sorting the posts there. */
-  showUnsure: boolean;
-  /** A search is showing: keep the idle offers out of the way of the results. */
-  quiet: boolean;
   onSorted: () => void;
+  /** A run started or ended, so the Organise button can wait. */
+  onRunning: (running: boolean) => void;
   /** Opens the one-post-at-a-time view for posts that need a category. */
   onTriage: () => void;
   /** Shows the posts that couldn't be organised. */
   onShowFailed: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
-  const [error, setError] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
-  const unsure = facets.needsLook - facets.unsorted - facets.failed;
-  const upgrades = facets.unembedded + facets.untranscribed;
+  const toast = useToast();
 
   useEffect(() => () => stop.current?.abort(), []);
+  useEffect(() => onRunning(phase.kind === 'running'), [phase.kind, onRunning]);
 
   async function quote(run: RunKind) {
     if (phase.kind === 'running') return;
-    setError(null);
     setPhase({ kind: 'quoting', run });
     try {
       const list = await listFor(run);
-      if (list.length === 0) return setPhase({ kind: 'finished', run, done: 0, unreadable: 0, failed: 0, unsure: 0, twoCategories: 0, usd: 0, stopped: null });
-      setPhase({ kind: 'confirm', run, posts: list });
+      if (list.length === 0) {
+        setPhase({ kind: 'idle' });
+        toast('Nothing needs doing right now ✨');
+        return;
+      }
+      setPhase((p) => (p.kind === 'quoting' ? { kind: 'confirm', run, posts: list } : p));
     } catch (e) {
       setPhase({ kind: 'idle' });
-      setError((e as Error).message);
+      toast((e as Error).message);
     }
   }
   useImperativeHandle(ref, () => ({ quote: (run) => void quote(run) }));
@@ -215,140 +208,61 @@ export function SortPanel({
     if (finished > 0 || failed > 0 || unreadable > 0) onSorted();
   }
 
-  async function retry() {
-    setError(null);
-    try {
-      await retryFailed();
-      onSorted();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
-  const offers = {
-    unsorted: facets.unsorted > 0,
-    failed: facets.failed > 0,
-    unsure: showUnsure && unsure > 0,
-    unsuggested: showUnsure && facets.unsuggested > 0,
-    upgrades: upgrades > 0,
-  };
-  const idle = phase.kind === 'idle';
-  const visible = !idle || (!quiet && Object.values(offers).some(Boolean)) || error !== null;
+  const asking = phase.kind === 'quoting' || phase.kind === 'confirm';
+  const showing = phase.kind === 'running' || phase.kind === 'finished';
 
   return (
-    <AnimatePresence initial={false}>
-      {visible && (
-        <motion.div
-          key="panel"
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
-          className="overflow-hidden"
-        >
-          <motion.div layout="size" className="mb-6 rounded-lg border bg-muted/40 px-4 py-3 text-[13px] leading-relaxed text-muted-foreground">
-            {idle && (
-              <div className="space-y-2">
-                {offers.unsorted && (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p>
-                      <span className="font-medium text-foreground">{posts(facets.unsorted)} to organise.</span> The AI files each one under a
-                      topic with a short summary, so you can find it by searching.{' '}
-                      <Link href="/how-it-works" className="underline underline-offset-2 hover:text-foreground">
-                        How it works
-                      </Link>
-                    </p>
-                    <Button size="sm" onClick={() => void quote('new')}>
-                      Organise {posts(facets.unsorted)}
-                    </Button>
+    <>
+      <Dialog open={asking} onOpenChange={(o) => !o && asking && setPhase({ kind: 'idle' })}>
+        <DialogContent aria-describedby={undefined}>
+          {phase.kind === 'quoting' && (
+            <>
+              <DialogTitle className="text-base font-semibold">{title(phase.run, null)}</DialogTitle>
+              <p className="mt-2 animate-pulse text-sm text-muted-foreground">Working out the price…</p>
+            </>
+          )}
+          {phase.kind === 'confirm' && <Confirm phase={phase} onCancel={() => setPhase({ kind: 'idle' })} onStart={() => void start(phase.run, phase.posts)} />}
+        </DialogContent>
+      </Dialog>
+
+      <AnimatePresence initial={false}>
+        {showing && (
+          <motion.div
+            key="activity"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="mb-5 rounded-lg border px-3.5 py-2.5 text-[13px] text-muted-foreground">
+              {phase.kind === 'running' && (
+                <div className="flex items-center gap-3">
+                  <span className="shrink-0 font-medium tabular-nums text-foreground">
+                    {VERB[phase.run].running} {phase.done.toLocaleString()} of {posts(phase.total)}
+                  </span>
+                  <div className="h-1 min-w-12 flex-1 overflow-hidden rounded bg-border">
+                    <div className="h-full bg-foreground transition-[width] duration-500 ease-out" style={{ width: `${(phase.done / Math.max(1, phase.total)) * 100}%` }} />
                   </div>
-                )}
-                {offers.failed && (
-                  <p>
-                    <span className="font-medium text-foreground">⚠️ {posts(facets.failed)} couldn’t be organised.</span>{' '}
-                    <button type="button" onClick={onShowFailed} className="font-medium text-foreground underline underline-offset-2">
-                      See {facets.failed === 1 ? 'it' : 'them'}
-                    </button>
-                    , or put {facets.failed === 1 ? 'it' : 'them'} back in the next run:{' '}
-                    <button type="button" onClick={() => void retry()} className="font-medium text-foreground underline underline-offset-2">
-                      try again
-                    </button>
-                    .
-                  </p>
-                )}
-                {offers.unsure && (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p>
-                      <span className="font-medium text-foreground">{posts(unsure)} {unsure === 1 ? 'needs' : 'need'} a category.</span> The AI wasn’t sure enough to file
-                      them. Choose for each in a few presses, or ask the AI to read them all again.
-                    </p>
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="outline" onClick={() => void quote('needs')}>
-                        Ask the AI again
-                      </Button>
-                      <Button size="sm" onClick={onTriage}>
-                        Sort them one by one
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {offers.unsuggested && (
-                  <p className="text-[12px]">
-                    {posts(facets.unsuggested)} were organised before suggestions existed.{' '}
-                    <button type="button" onClick={() => void quote('suggest')} className="underline underline-offset-2 hover:text-foreground">
-                      Get suggestions for them
-                    </button>
-                    , {priceLabel(suggestQuoteUsd(facets.unsuggested))}.
-                  </p>
-                )}
-                {offers.upgrades && (
-                  <p className="text-[12px]">
-                    Optional:{' '}
-                    <button type="button" onClick={() => void quote('upgrade')} className="underline underline-offset-2 hover:text-foreground">
-                      improve search for {posts(upgrades)} you already have
-                    </button>
-                    , so they can be found by meaning{facets.untranscribed > 0 ? ' and by what is said in reels' : ''}.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {phase.kind === 'quoting' && <p className="animate-pulse">Working out the price…</p>}
-
-            {phase.kind === 'confirm' && <Confirm phase={phase} onCancel={() => setPhase({ kind: 'idle' })} onStart={() => void start(phase.run, phase.posts)} />}
-
-            {phase.kind === 'running' && (
-              <div>
-                <div className="flex items-center justify-between gap-3">
-                  <p>
-                    <span className="font-medium text-foreground">
-                      {VERB[phase.run].running} {phase.done.toLocaleString()} of {posts(phase.total)}
-                    </span>{' '}
-                    · newest saved first · you can keep browsing
-                  </p>
-                  <Button size="sm" variant="outline" onClick={() => stop.current?.abort()}>
+                  <Button size="sm" variant="ghost" className="-my-1 h-7" onClick={() => stop.current?.abort()}>
                     Stop
                   </Button>
                 </div>
-                <div className="mt-2 h-1 overflow-hidden rounded bg-border">
-                  <div className="h-full bg-foreground transition-[width] duration-500 ease-out" style={{ width: `${(phase.done / Math.max(1, phase.total)) * 100}%` }} />
-                </div>
-              </div>
-            )}
-
-            {phase.kind === 'finished' && <Summary phase={phase} onDone={() => setPhase({ kind: 'idle' })} onTriage={onTriage} onShowFailed={onShowFailed} />}
-
-            {error && <p className="mt-2 text-destructive">{error}</p>}
+              )}
+              {phase.kind === 'finished' && (
+                <Summary phase={phase} onDone={() => setPhase({ kind: 'idle' })} onTriage={onTriage} onShowFailed={onShowFailed} />
+              )}
+            </div>
           </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 
 /**
- * What a run did, and what it left for the user, each with the way to it: the posts that
- * need a category open one by one, the ones that couldn't be organised open as a list.
+ * What a run did and what it left for the user, in one line, each with the way to it: the
+ * posts that need a category open one by one, the ones that couldn't be organised as a list.
  */
 function Summary({
   phase,
@@ -364,80 +278,94 @@ function Summary({
   const filing = phase.run !== 'upgrade' && phase.run !== 'suggest';
   const filed = filing ? phase.done - phase.unsure : 0;
   const link = 'font-medium text-foreground underline underline-offset-2';
+  const parts: ReactNode[] = [];
+  if (filing && filed > 0) parts.push(<span key="f">✅ {filed.toLocaleString()} filed</span>);
+  if (filing && phase.twoCategories > 0) parts.push(<span key="t">➕ {phase.twoCategories.toLocaleString()} in two categories</span>);
+  if (filing && phase.unsure > 0)
+    parts.push(
+      <button key="u" type="button" onClick={onTriage} className={link}>
+        🤔 {phase.unsure.toLocaleString()} {phase.unsure === 1 ? 'needs' : 'need'} you
+      </button>,
+    );
+  if (phase.failed > 0)
+    parts.push(
+      <button key="x" type="button" onClick={onShowFailed} className={link}>
+        ⚠️ {phase.failed.toLocaleString()} couldn’t be organised
+      </button>,
+    );
+  if (phase.unreadable > 0) parts.push(<span key="r">🫥 {phase.unreadable.toLocaleString()} had nothing to read</span>);
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="font-medium text-foreground">
-          {phase.done > 0 ? `${VERB[phase.run].done} ${posts(phase.done)} for ${usd(phase.usd)}.` : 'Nothing needed doing.'}
-          {phase.stopped && <span className="font-normal text-muted-foreground"> {phase.stopped}</span>}
-        </p>
-        <Button size="sm" variant="ghost" onClick={onDone}>
-          Done
-        </Button>
+    <div className="flex items-start gap-3">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="font-medium text-foreground">
+          {phase.done > 0 ? `${VERB[phase.run].done} ${posts(phase.done)} for ${usd(phase.usd)}` : 'Nothing was done'}
+          {phase.stopped && <span className="font-normal text-muted-foreground"> · {phase.stopped}</span>}
+        </span>
+        {parts}
       </div>
-      {(filing && phase.done > 0) || phase.failed > 0 || phase.unreadable > 0 ? (
-        <ul className="grid gap-1 sm:grid-cols-2">
-          {filing && filed > 0 && <li>✅ {posts(filed)} filed under a category</li>}
-          {filing && phase.twoCategories > 0 && <li>➕ {posts(phase.twoCategories)} also in a second one</li>}
-          {filing && phase.unsure > 0 && (
-            <li>
-              🤔 {posts(phase.unsure)} {phase.unsure === 1 ? 'needs' : 'need'} you.{' '}
-              <button type="button" onClick={onTriage} className={link}>
-                Sort them one by one
-              </button>
-            </li>
-          )}
-          {phase.failed > 0 && (
-            <li>
-              ⚠️ {posts(phase.failed)} couldn’t be organised.{' '}
-              <button type="button" onClick={onShowFailed} className={link}>
-                See why
-              </button>
-            </li>
-          )}
-          {phase.unreadable > 0 && <li>🫥 {posts(phase.unreadable)} had no caption or picture to go on</li>}
-        </ul>
-      ) : null}
+      <button type="button" onClick={onDone} aria-label="Dismiss" className="-m-1 rounded-md p-1 hover:bg-accent hover:text-foreground">
+        <X className="size-4" />
+      </button>
     </div>
   );
+}
+
+function title(run: RunKind, count: number | null): string {
+  const n = count === null ? '' : ` ${posts(count)}`;
+  switch (run) {
+    case 'upgrade':
+      return `Improve search for${n}?`;
+    case 'suggest':
+      return `Get suggestions for${n}?`;
+    case 'needs':
+      return `Ask the AI again about${n}?`;
+    case 'everything':
+      return `Re-organise${count === null ? ' everything' : ` all${n}`}?`;
+    default:
+      return `Organise${n}?`;
+  }
 }
 
 /** What a run does, in a sentence, beside its price. */
 function explain(run: RunKind): string {
   switch (run) {
+    case 'upgrade':
+      return 'Older posts get searchable by meaning, and reels by what is said in them. Their categories stay as they are.';
     case 'suggest':
-      return 'The AI only picks likely categories; it rewrites nothing.';
+      return 'The AI only picks likely categories for you to confirm; it changes nothing.';
     case 'needs':
-      return `The AI reads every post in ${NO_CATEGORY} afresh and files the ones it is now sure of. Posts you put there yourself stay.`;
+      return `The AI reads every post in ${NO_CATEGORY} again and files the ones it is now sure of. Posts you put there yourself stay.`;
     case 'everything':
-      return 'The AI reads every post afresh and replaces its category, summary and tags. Categories you chose yourself stay as they are.';
+      return 'The AI reads every post again and replaces its category, summary and tags. Categories you chose yourself stay.';
     default:
-      return 'Reels cost a little more, because the AI listens to them.';
+      return 'The AI looks at each post and its picture, files it under a topic and writes a short summary, so you can find it by searching.';
   }
 }
 
 /**
- * The price, and the button that spends it. The spending button sits on the left, away from
- * where the asking button was, and only arms after a moment, so a double-click never pays.
+ * The price, and the button that spends it. It only arms after a moment, so the second
+ * click of a double-click on Organise never pays.
  */
 function Confirm({ phase, onCancel, onStart }: { phase: Extract<Phase, { kind: 'confirm' }>; onCancel: () => void; onStart: () => void }) {
   const armed = useArmed();
   const price = usd(priceOf(phase.run, phase.posts));
   return (
-    <div className="space-y-3">
-      <p>
-        {VERB[phase.run].running} {posts(phase.posts.length)} costs at most <span className="font-medium text-foreground">{price}</span>
-        , usually much less. {explain(phase.run)}
+    <>
+      <DialogTitle className="text-base font-semibold">{title(phase.run, phase.posts.length)}</DialogTitle>
+      <DialogDescription className="mt-2 text-sm leading-relaxed text-muted-foreground">{explain(phase.run)}</DialogDescription>
+      <p className="mt-4 rounded-lg bg-muted/60 px-3 py-2.5 text-sm">
+        At most <span className="font-semibold">{price}</span>
+        <span className="text-muted-foreground">, usually much less. Reels cost a little more, because the AI listens to them.</span>
       </p>
-      <div className="flex gap-2">
-        <Button size="sm" disabled={!armed} onClick={onStart}>
-          {VERB[phase.run].button} {posts(phase.posts.length)} for up to {price}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
+      <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
+        <Button disabled={!armed} onClick={onStart}>
+          {VERB[phase.run].button} {posts(phase.posts.length)}
+        </Button>
       </div>
-    </div>
+    </>
   );
 }
 

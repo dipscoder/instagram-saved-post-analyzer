@@ -1,18 +1,16 @@
 'use client';
 
 import { Moon, Sun } from 'lucide-react';
+import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
+import { followSystem, setTheme } from '@/lib/theme';
 
 export function ThemeToggle() {
   function toggle() {
-    const dark = document.documentElement.classList.toggle('dark');
-    try {
-      localStorage.setItem('theme', dark ? 'dark' : 'light');
-    } catch {
-      // Private windows can refuse storage; the toggle still works for this visit.
-    }
+    setTheme(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
   }
+  useEffect(followSystem, []);
   return (
     <Tooltip label="Light or dark">
       <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle dark mode">

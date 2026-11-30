@@ -89,7 +89,7 @@ export function PostCard({
                   + {emojiOf(post.also_category)}
                 </span>
               )}
-              <ChevronDown className="size-3 shrink-0 opacity-0 transition-opacity group-hover/cat:opacity-60 group-data-[state=open]/cat:opacity-60" />
+              <ChevronDown className="size-3 shrink-0 opacity-0 transition-opacity group-hover/cat:opacity-60 group-data-[state=open]/cat:opacity-60 [@media(hover:none)]:opacity-40" />
             </button>
           </Menu.Trigger>
           <Menu.Portal>

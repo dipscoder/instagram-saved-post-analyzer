@@ -8,6 +8,8 @@ import { clearLibrary, fetchSpend, type Spend } from '@/lib/account';
 import { countCorrections, downloadCorrections } from '@/lib/corrections';
 import type { Facets } from '@/lib/library';
 import { supabase } from '@/lib/supabase';
+import { readTheme, setTheme, type Theme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
 
 function usd(n: number): string {
   return n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`;
@@ -35,12 +37,14 @@ export function SettingsSheet({
   const [cleared, setCleared] = useState(false);
   const [corrections, setCorrections] = useState<number | null>(null);
   const [correctionsError, setCorrectionsError] = useState<string | null>(null);
+  const [theme, setThemeState] = useState<Theme>('light');
 
   useEffect(() => {
     if (!open) return;
     setConfirming(false);
     setClearError(null);
     setCleared(false);
+    setThemeState(readTheme());
     fetchSpend().then(setSpend, (e: Error) => setSpendError(e.message));
     countCorrections().then(setCorrections, () => setCorrections(null));
   }, [open]);
@@ -48,6 +52,7 @@ export function SettingsSheet({
   const total = facets?.total ?? 0;
   // Posts the AI has read: filed, or filed as not sure. Not those never tried or given up on.
   const organised = facets ? facets.total - facets.unsorted - facets.failed : 0;
+  const waiting = facets ? facets.needsLook : 0;
 
   async function clear() {
     setClearing(true);
@@ -72,19 +77,44 @@ export function SettingsSheet({
           <SheetDescription className="sr-only">Your account, what indexing has cost, and clearing your library.</SheetDescription>
 
           <Section title="Account">
-            <Row label="Signed in as" value={session.user.email ?? ''} />
-            <div className="pt-3">
+            <div className="flex items-center justify-between gap-4">
+              <span className="min-w-0 truncate text-sm">{session.user.email ?? ''}</span>
               <Button variant="outline" size="sm" onClick={() => void supabase.auth.signOut()}>
                 Sign out
               </Button>
             </div>
           </Section>
 
+          <Section title="Appearance">
+            <div role="radiogroup" aria-label="Appearance" className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+              {(['light', 'dark', 'system'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === t}
+                  onClick={() => {
+                    setTheme(t);
+                    setThemeState(t);
+                  }}
+                  className={cn(
+                    'h-8 rounded-md text-[13px] transition-colors',
+                    theme === t ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {{ light: 'Light', dark: 'Dark', system: 'Match device' }[t]}
+                </button>
+              ))}
+            </div>
+          </Section>
+
           <Section title="Library">
             <Row label="Posts" value={total.toLocaleString()} />
-            <Row label="Organised by the AI" value={organised.toLocaleString()} />
+            <Row label="Organised" value={organised.toLocaleString()} />
+            <Row label="Needs a category" value={waiting.toLocaleString()} />
             <p className="pt-2 text-[13px] leading-relaxed text-muted-foreground">
-              New posts come from the Saved Index extension. Open your saved posts on Instagram and press Find new posts.
+              New posts come from the Saved Index extension: on a computer, open your saved posts on Instagram and press Find
+              new posts.
             </p>
           </Section>
 
@@ -96,18 +126,18 @@ export function SettingsSheet({
                 <Row label="This month" value={spend ? usd(spend.monthUsd) : '…'} />
                 <Row label="All time" value={spend ? usd(spend.usd) : '…'} />
                 <p className="pt-2 text-[13px] leading-relaxed text-muted-foreground">
-                  {spend ? `Over ${spend.posts.toLocaleString()} AI runs. ` : ''}A post can take more than one: organising it, then
-                  improving its search or listening to a reel later.
+                  Organising costs about 7¢ per 100 posts, a little more for reels. You always see the price before anything is
+                  spent.
                 </p>
               </>
             )}
           </Section>
 
-          <Section title="Clear library">
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              Erases every post, picture, collection, AI summary and correction in your account, and in each browser running the
-              extension the next time it syncs. You can then find and organise from scratch. Organising is paid again, and
-              your spend record is kept.
+          <section className="mt-8 rounded-lg border border-destructive/30 p-4">
+            <h2 className="text-[13px] font-semibold text-destructive">Clear library</h2>
+            <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+              Erases every post, picture, collection, AI summary and category fix in your account, and in the extension the next
+              time it syncs. Organising them again is paid again. Your spend record is kept. This can’t be undone.
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-3">
               {confirming ? (
@@ -128,7 +158,7 @@ export function SettingsSheet({
             </div>
             {cleared && <p className="pt-2 text-[13px]">Library cleared.</p>}
             {clearError && <p className="pt-2 text-[13px] text-destructive">{clearError}</p>}
-          </Section>
+          </section>
 
           <details className="mt-6 border-t pt-5">
             <summary className="cursor-pointer text-[13px] font-semibold text-muted-foreground hover:text-foreground">For developers</summary>
