@@ -75,6 +75,17 @@ import {
 import { PIPELINE } from '../../web/lib/pipeline-facts';
 import { CATEGORY_EMOJI, emojiOf, NO_CATEGORY_EMOJI } from '../../web/lib/emoji';
 import { placeFrom, searchOf, type Place } from '../../web/lib/url-state';
+import {
+  barBox,
+  bigEnough,
+  intersect,
+  isSoundLabel,
+  nextSpeed,
+  pictureBox,
+  SPEEDS,
+  speedLabel,
+  visibleBox,
+} from '../src/page/player';
 import { CORRECTION_TARGETS, evalCases, isCorrectionTarget } from '@saved-index/shared/corrections';
 import { filedFromResult, needsPicture, SERVER_QUOTE_USD_PER_POST, signature, type FilingInput } from '@saved-index/shared/filing';
 import {
@@ -1240,6 +1251,36 @@ console.log('\nweb app address');
   check('All saved with nothing open is the bare address', searchOf(places[0]!) === '');
   const hostile = placeFrom('?post=../../x&category=' + 'a'.repeat(300));
   check('a forged post id or an overlong name is ignored', hostile.post === null && hostile.view.kind === 'all', hostile);
+}
+
+console.log('\nvideo controls');
+{
+  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+  const screen = box(0, 0, 1280, 800);
+  check('boxes that only touch do not overlap', intersect(box(0, 0, 10, 10), box(10, 0, 20, 10)) === null);
+  const wide = pictureBox(box(100, 0, 460, 640), 640, 360, 'contain');
+  check('a wide clip in a tall player: the picture is the band in the middle',
+    wide.left === 100 && wide.right === 460 && Math.round(wide.top) === 219 && Math.round(wide.bottom) === 421, wide);
+  check('cover fills the whole box', JSON.stringify(pictureBox(box(0, 0, 300, 600), 640, 360, 'cover')) === JSON.stringify(box(0, 0, 300, 600)));
+  check('no size yet: the whole box', JSON.stringify(pictureBox(box(0, 0, 300, 600), 0, 0, 'contain')) === JSON.stringify(box(0, 0, 300, 600)));
+  const slide = box(500, 100, 900, 600);
+  check('a carousel slide hidden beside the shown one has nothing visible',
+    visibleBox(slide, [box(100, 100, 500, 600)], screen) === null);
+  const half = visibleBox(box(200, 600, 600, 1100), [], screen);
+  check('a reel half below the fold is cut at the screen edge', half?.bottom === 800 && half.top === 600, half);
+  check('a sliver of a reel is too small for a bar', !bigEnough(half && { ...half, top: 760 }));
+  const bar = barBox(box(200, 100, 560, 740), 40);
+  check('the bar sits on the visible bottom edge, full width', bar.left === 200 && bar.top === 700 && bar.width === 360, bar);
+  const seen: number[] = [];
+  let rate = 1;
+  for (let i = 0; i < SPEEDS.length; i++) seen.push((rate = nextSpeed(rate)));
+  check('speed steps 1.25, 1.5, 2, 0.5 and back to 1', seen.join() === '1.25,1.5,2,0.5,1', seen);
+  check('an unknown speed (set by another script) steps back to 1', nextSpeed(3) === 1);
+  check('speed labels read 1×, 1.25×, 0.5×', [1, 1.25, 0.5].map(speedLabel).join(' ') === '1× 1.25× 0.5×');
+  check('Instagram\'s sound button labels count as the sound toggle',
+    ['Audio is muted', 'Audio is playing', 'Toggle audio', 'Mute', 'Unmute', 'Turn on sound'].every(isSoundLabel));
+  check('a volume slider, a track link or no label is not the sound toggle',
+    !['Adjust volume', 'Original audio', 'Volume', '', null, undefined].some(isSoundLabel));
 }
 
 console.log(failures === 0 ? '\nAll checks passed.\n' : `\n${failures} FAILED\n`);

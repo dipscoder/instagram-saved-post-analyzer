@@ -405,20 +405,39 @@ follow for free: React's delegated handlers never see our clicks, because they a
 that root container; and no stacking context inside their tree can bury us.
 
 Targeting is **geometric, not event-driven**: a `document`-level `pointermove` listener in
-the **capture phase** records the cursor, and the bar binds to the smallest visible
-`<video>` whose rect contains it. A capture-phase listener cannot be suppressed by the page,
-so this holds whatever the catcher does with events. The bar sits *inside* the player's
-bottom edge, so the cursor is still within the video's rect while using it.
+the **capture phase** records the cursor, and the bar binds to the smallest `<video>` whose
+*visible* box contains it. A capture-phase listener cannot be suppressed by the page, so
+this holds whatever the catcher does with events.
 
-Per video, still: remove `controlsList`, `disablePictureInPicture` and `loop`; a global
-`MutationObserver` for players React adds later; a per-video attribute observer to re-apply
-after a re-render; both rAF-throttled. Arrow keys seek ±5 s.
+**The bar sits on what you can see, not on the element.** A `<video>`'s rect lies on
+Instagram in three ways, and each one put the bar over empty space or the comments:
+a carousel lays every slide out side by side and clips all but one; `object-fit: contain`
+letterboxes a wide clip inside a tall box; and a reel can be half under the fold. So the
+box is the picture (`pictureBox`), cut by every clipping ancestor and the viewport
+(`visibleBox`), and the bar spans that box's bottom edge (`barBox`), followed every frame.
+A video only counts when `elementFromPoint` lands inside its **owner**, the highest ancestor
+that holds that one video and is not much bigger than it: a dialog, a comment panel or the
+next post laid over it wins. While the page scrolls the bar fades and comes back 160 ms
+after it stops, on the new edge; while a video plays under a resting cursor it fades after
+2.2 s. The geometry is pure (`page/player.ts`) and checked by `npm run verify`.
+
+**Leave Instagram's page alone.** Overlay mode changes nothing on Instagram's elements:
+no attribute edits, no `loop` change, no page-wide `MutationObserver`. The bar is one host
+`<div data-saved-index="video-controls">` in `document.body` with its UI in a shadow root,
+so neither side's CSS reaches the other, and the host stops pointer and click events so
+they never reach the page. Native mode (and fullscreen) is the one place we touch the
+`<video>`: it sets `controls` and the z-index lift, watched by an observer that only runs
+in that mode, and undoes both exactly when it is no longer wanted. Arrow keys seek ±5 s.
+
+**Speed** cycles 1× → 1.25× → 1.5× → 2× → 0.5× from a button on the bar (hidden on
+players under 220 px wide). It is one choice for the visit: a capture-phase `play`
+listener sets it on every video that starts, so the next reel plays at the same speed.
 
 Two modes, toggled in settings:
 
 | | |
 |---|---|
-| **overlay** (default) | our bar: play/pause, elapsed/duration, drag-to-seek, mute (frame step and save frame behind `FRAME_TOOLS`, off for now) |
+| **overlay** (default) | our bar: play/pause, elapsed/duration, drag-to-seek, speed, sound (frame step and save frame behind `FRAME_TOOLS`, off for now) |
 | **native** | the browser's own strip, plus the old `z-index` lift — volume and PiP, at the mercy of the catcher |
 
 Ending a drag installs a one-shot capture-phase `click` swallow, or releasing the scrubber
@@ -450,19 +469,21 @@ served cross-origin without CORS reports that it cannot be captured rather than 
 downloaded again. The download link lives inside our bar, so its click stops there like
 every other click on the bar.
 
-**Sound has to be held down.** Unmuting a reel only lasted until the next pause. Nothing
-here sets `muted`; Instagram does, as part of its own play/pause handling — autoplay policy
-only lets it *start* a muted video, and the same helper runs when you resume one by hand.
-Our mute button therefore records the intent per player, and a `play`/`playing`/`pause`
-listener plus any `volumechange` within 600 ms of one puts it back. The window is the whole
-design: outside it, a mute is yours and stands. Per player rather than global, so scrolling
-to the next reel never starts playing audio you did not ask for.
+**Sound goes through Instagram's own button.** Instagram keeps one sound setting for the
+whole visit and re-applies it to every video it plays, and its speaker icon shows that
+setting. The old bar set `video.muted` itself, so the two disagreed: Instagram's icon said
+muted while the reel played sound, and the next reel (or the next pause) put Instagram's
+setting back, which read as "it always starts muted". Now our sound button clicks
+Instagram's: inside the video's owner, a `button` or `[role=button]` whose accessible name
+is a sound toggle (`isSoundLabel`: "Audio is muted" / "Audio is playing" today), not inside
+a link. Both icons and every later reel then agree. If the click changes nothing within
+120 ms, or a player has no such button, we set `muted` directly. The bar reads `muted` from
+the video each frame, so Instagram's own button shows on our bar too. Browsers still start
+each fresh page load muted until the first click: that is the browser's autoplay rule.
 
-**Two boundaries worth naming.** Targeting is geometric, so a player *behind* the library
-overlay is still "under" the cursor — `elementFromPoint` is checked first, or the bar would
-draw over the library. And keyboard guards read `composedPath()[0]` rather than `ev.target`,
-because `ev.target` retargets to the shadow host for anything inside our own UI: arrow keys
-typed in the library's search box were seeking the video instead of moving the caret.
+**Keyboard guards** read `composedPath()[0]` rather than `ev.target`, because `ev.target`
+retargets to the shadow host for anything inside a shadow root: arrow keys typed in a
+search box were seeking the video instead of moving the caret.
 
 ---
 
