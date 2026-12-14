@@ -17,7 +17,7 @@ version plus the things that are easy to break without noticing.
 npm run app          # install, build the extension, start the web app (localhost:3000)
 npm run deploy       # install, bundle and deploy every Edge Function (migrations by hand first)
 npm run typecheck    # tsc across every workspace
-npm run verify       # 338 pure-function checks, no browser needed — run this
+npm run verify       # 351 pure-function checks, no browser needed — run this
 npm run build        # writes extension/dist/, then Load unpacked in chrome://extensions
 npm run watch        # unminified rebuild on save
 ```
@@ -100,7 +100,7 @@ replayed to each port that connects.
 
 **Instagram is a React SPA.** Do not fight it. The pill mounts as a fixed element in
 `document.body`, outside React's root, rather than replacing grid nodes, and the video bar goes in
-`document.body` — React re-renders tear anything else straight back out. Note that patching
+`document.body` (its UI in a shadow root) — React re-renders tear anything else straight back out. Note that patching
 `history.pushState` from the ISOLATED world does *nothing*: DOM wrappers are per-world, so
 Instagram calls its own copy. Route changes are detected by polling.
 
@@ -136,7 +136,7 @@ The code is heavily commented and several oddities are deliberate. Read the comm
 
 ## State
 
-The work through Phase 51 is the current implementation: paid-result ledger, capture/media
+The work through Phase 53 is the current implementation: paid-result ledger, capture/media
 resilience, the Supabase account (sync, thumbnails, the ledger), server-side indexing with a
 daily cap, frame-accurate video controls, a light theme with a dark toggle, the web app as the
 product, hybrid search by meaning, reels transcribed with `gpt-transcribe`, category
@@ -144,8 +144,10 @@ corrections, an extension that only collects (Phase 42), a polish pass (43), ind
 one post from its panel (44), the user-test fixes (45–47), and a library whose address
 holds where you are, with Organise again for many posts (48), new categories (49), and
 a second category per post, "Also in", with category emojis (50), and each post filed alone, with its picture, by two readers,
-with failed and unsure posts reachable and a summary after every run (51). `npm run verify` currently
-contains 338 checks. See `PROJECT_INDEX.md` for the handoff checklist and `TODO.md` for the
+with failed and unsure posts reachable and a summary after every run (51), a calmer library
+on every screen (52), and video controls that use Instagram's own sound button, sit on the
+visible picture and change nothing on Instagram's page (53). `npm run verify` currently
+contains 351 checks. See `PROJECT_INDEX.md` for the handoff checklist and `TODO.md` for the
 small remaining backlog.
 
 **Outstanding, not fixable in code:** a live OpenAI key was committed in repository

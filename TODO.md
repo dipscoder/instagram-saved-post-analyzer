@@ -544,6 +544,19 @@ on a strict read of every summary.
 - [x] Phone: sticky category chips that keep the chosen one in view, no count flicker,
       category menu chevron visible on touch, search placeholder no longer cut off
 
+## Phase 53 — Video controls that stay out of Instagram's way (2026-12-14)
+Reported: the bar glitched, sound always started muted and disagreed with Instagram's own
+speaker, and in some views the bar floated off the reel over empty space or the comments.
+- [x] Sound goes through Instagram's own button, so both icons agree and the next reel
+      keeps the sound you chose; Instagram's own button shows on our bar
+- [x] The bar sits on the visible picture: carousels, letterboxed clips, half-scrolled reels
+- [x] No bar when a dialog, the comments or another post is over the video
+- [x] Fades while the page scrolls and after 2.2 s still on a playing video; back on move
+- [x] Speed button: 1× → 1.25× → 1.5× → 2× → 0.5×, kept for every video this visit
+- [x] Overlay mode changes nothing on Instagram's elements (no `loop`, attributes or
+      page-wide observer); the bar's UI is in a shadow root
+- [ ] Try it on a logged-in feed, saved grid, profile grid, reels tab and post dialog
+
 ## Not done — needs the user
 
 - [ ] **Revoke the committed OpenAI key.** A real key exists in repository history,
