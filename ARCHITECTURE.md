@@ -469,17 +469,39 @@ served cross-origin without CORS reports that it cannot be captured rather than 
 downloaded again. The download link lives inside our bar, so its click stops there like
 every other click on the bar.
 
-**Sound goes through Instagram's own button.** Instagram keeps one sound setting for the
-whole visit and re-applies it to every video it plays, and its speaker icon shows that
-setting. The old bar set `video.muted` itself, so the two disagreed: Instagram's icon said
-muted while the reel played sound, and the next reel (or the next pause) put Instagram's
-setting back, which read as "it always starts muted". Now our sound button clicks
-Instagram's: inside the video's owner, a `button` or `[role=button]` whose accessible name
-is a sound toggle (`isSoundLabel`: "Audio is muted" / "Audio is playing" today), not inside
-a link. Both icons and every later reel then agree. If the click changes nothing within
-120 ms, or a player has no such button, we set `muted` directly. The bar reads `muted` from
-the video each frame, so Instagram's own button shows on our bar too. Browsers still start
-each fresh page load muted until the first click: that is the browser's autoplay rule.
+**Sound is Instagram's.** Instagram keeps one sound setting for the whole visit and
+re-applies it (`setMuted`) on every play, and its speaker icon shows that setting. Anything
+that sets `video.muted` behind its back is undone on the next play: after a scrub, on a
+loop, on the next reel. So where a player has Instagram's speaker (inside the video's
+owner, a `button` or `[role=button]` whose accessible name is a sound toggle, `isSoundLabel`:
+"Audio is muted" / "Audio is playing" today) the bar has no sound button and sits just
+above Instagram's bottom row (`barBox`'s floor), shade running down behind it, so the
+speaker and the tagged-people icon stay in view and clickable. A link around the button is
+a track link unless it wraps the whole player: every home-feed video is inside a link that
+opens the reel, and rejecting those (Phase 53) left the feed with no button found and the
+bar muting the video itself, which is exactly the "mutes when I scrub, mutes on the next
+reel" report of Phase 54. Only a player without Instagram's speaker gets our own, which
+sets `muted` directly. Browsers still start each fresh page load muted until the first
+click: that is the browser's autoplay rule.
+
+**Pause has to stay in step with Instagram.** Instagram also keeps its own playing state.
+Measured on the live site: it follows a `play` it did not start (and re-applies its sound
+setting there), but not a `pause`. So after our pause button, a click on the reel, which
+is how Instagram resumes, called Instagram's `pause()` on a paused video and nothing
+happened until a second click: the "laggy" play and pause. The bar remembers the video it
+paused, and a click on that player's click-catcher (a `[role=button]` at least half the
+video's size, not a small control) plays it 50 ms later if it is still paused. Instagram
+follows that `play`, so the next click pauses again as usual. Scrubbing pauses and resumes
+within one drag, which leaves Instagram's state as it was.
+
+**The same `<video>` moves.** Opening a feed reel full size re-parents the playing element
+into the reel view. Clipping ancestors are therefore read every frame, never cached: a
+cached list kept cutting the bar to the old feed position, halfway up the open reel.
+
+**Testing it on the real site.** The behaviour above was measured, not guessed: patch
+`HTMLMediaElement.prototype` (`muted` setter, `play`, `pause`) in the page to log each
+call with its stack, which shows Instagram's own `setMuted` / `pause` calls, then inject a
+bundle of `page/video.ts` with a different host attribute and hide the installed bar.
 
 **Keyboard guards** read `composedPath()[0]` rather than `ev.target`, because `ev.target`
 retargets to the shadow host for anything inside a shadow root: arrow keys typed in a

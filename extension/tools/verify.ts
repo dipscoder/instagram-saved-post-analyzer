@@ -1271,6 +1271,10 @@ console.log('\nvideo controls');
   check('a sliver of a reel is too small for a bar', !bigEnough(half && { ...half, top: 760 }));
   const bar = barBox(box(200, 100, 560, 740), 40);
   check('the bar sits on the visible bottom edge, full width', bar.left === 200 && bar.top === 700 && bar.width === 360, bar);
+  check('with Instagram\'s buttons along the bottom, the bar sits just above them',
+    barBox(box(200, 100, 560, 740), 40, 700).top === 660);
+  check('a floor below the player, or too high to leave room, is ignored',
+    barBox(box(200, 100, 560, 740), 40, 760).top === 700 && barBox(box(200, 100, 560, 740), 40, 300).top === 700);
   const seen: number[] = [];
   let rate = 1;
   for (let i = 0; i < SPEEDS.length; i++) seen.push((rate = nextSpeed(rate)));

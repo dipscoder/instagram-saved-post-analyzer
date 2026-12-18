@@ -557,6 +557,19 @@ speaker, and in some views the bar floated off the reel over empty space or the 
       page-wide observer); the bar's UI is in a shadow root
 - [ ] Try it on a logged-in feed, saved grid, profile grid, reels tab and post dialog
 
+## Phase 54 — Video bar tested on the live site (2026-12-18)
+Reported after Phase 53: scrubbing muted the video, the next reel came back muted, and
+play and pause felt laggy. Measured in a logged-in Chrome on the feed, the Reels tab, a
+feed reel opened full size and a saved post's dialog.
+- [x] Feed: Instagram's speaker was missed (the whole player sits inside a link), so the
+      bar muted the video itself and Instagram undid it on the next play. Found now; the
+      bar never touches sound where Instagram has a speaker
+- [x] The bar sits just above Instagram's bottom buttons (speaker, tags), not on them
+- [x] After our pause, one click on the reel resumes it (Instagram ignored outside pauses)
+- [x] A feed reel opened full size keeps the same `<video>`: the bar follows it there
+      instead of staying cut to the old feed position
+- [ ] Phone-width layouts and stories: not tried
+
 ## Not done — needs the user
 
 - [ ] **Revoke the committed OpenAI key.** A real key exists in repository history,
