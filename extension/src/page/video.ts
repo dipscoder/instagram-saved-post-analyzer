@@ -11,18 +11,20 @@
  * looping off and watched every player with a MutationObserver, which fought React's
  * re-renders and changed how reels behave.
  *
- * **2. Sound goes through Instagram's own button.** Instagram keeps its own idea of
- * whether sound is on, shared by every reel in the tab, and draws its speaker icon from
- * it. Setting `video.muted` directly left that icon saying the opposite of what you heard,
- * and Instagram muted again on the next play or the next reel. So our sound button
- * presses Instagram's (found by its accessible name, inside the player), and both always
- * agree; the next reel follows the choice too, because that is Instagram's own behaviour.
- * Only a player with no such button is muted directly.
+ * **2. Sound and pause stay Instagram's.** Instagram keeps its own idea of whether sound
+ * is on, shared by every reel in the tab, and re-applies it on every play. Setting
+ * `video.muted` ourselves left its speaker saying the opposite of what you heard, and it
+ * muted again on the next play, scrub or reel. So where Instagram has a speaker (found by
+ * its accessible name, inside the player) the bar has no sound button: it sits just above
+ * Instagram's row of buttons and leaves the speaker to Instagram. Only a player without
+ * one gets our own. Instagram also keeps its own playing state, which follows a `play` it
+ * did not start but not a `pause`; see onPageClick for how our pause stays in step.
  *
  * **3. The bar sits on what you can see of the player, or not at all.** It is placed on
  * the visible part of the picture: the `<video>` box narrowed to the picture itself
  * (`object-fit: contain` letterboxes), cut by every ancestor that clips (carousels) and by
- * the viewport. A player counts as under the cursor only when the element actually on top
+ * the viewport, all read again every frame, because Instagram moves a playing `<video>`
+ * to a new parent when a feed reel opens full size. A player counts as under the cursor only when the element actually on top
  * there belongs to that player, so a post open in a dialog, or the comments beside it,
  * never gets the bar of a video behind. While the page scrolls the bar fades out, since a
  * fixed element repositioned from script trails a scroll by a frame, and comes back where
@@ -87,6 +89,10 @@ const BAR_Z_INDEX = '2147483002';
 const OWNER_MAX_DEPTH = 16;
 /** An ancestor this much bigger than the video is the page around it, not its player. */
 const OWNER_MAX_AREA = 2.5;
+/** Room left between the bar and Instagram's own row of buttons below it. */
+const SOUND_ROW_GAP = 4;
+/** How long to wait for Instagram's own click handler before acting on its no-op. */
+const AFTER_PAGE_CLICK_MS = 50;
 
 const ICON_PLAY = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
 const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M6.5 5h3.5v14H6.5zM14 5h3.5v14H14z"/></svg>';
@@ -126,6 +132,15 @@ let speed = 1;
 let soundWithoutButton: boolean | null = null;
 
 /**
+ * The video our pause button last paused, until it plays again. Instagram keeps its own
+ * idea of whether a reel is playing: it follows a `play` it did not start, but not a
+ * `pause`. So after our pause, a click on the reel (Instagram's way to resume) called
+ * Instagram's pause on an already paused video, and nothing happened until a second
+ * click. See onPageClick.
+ */
+let pausedByBar: HTMLVideoElement | null = null;
+
+/**
  * storage.onChanged hands us the raw stored value, which on a profile that predates the
  * rename is still 'thin'. Anything that isn't explicitly 'native' means our own bar.
  */
@@ -148,6 +163,7 @@ export function startVideoControls(initial: string | undefined): void {
   // Media events do not bubble, but they do pass through a capture listener on the way
   // down. This is how a chosen speed reaches every video without watching the DOM.
   document.addEventListener('play', onPlay, true);
+  document.addEventListener('click', onPageClick, true);
   document.addEventListener('fullscreenchange', () => {
     if (mode === 'native' || document.fullscreenElement) startNative();
     queueRetarget();
@@ -170,10 +186,37 @@ export function setScrubberSkin(raw: string | undefined): void {
 function onPlay(ev: Event): void {
   const video = ev.target;
   if (!(video instanceof HTMLVideoElement)) return;
+  if (video === pausedByBar) pausedByBar = null;
   applySpeed(video);
   if (soundWithoutButton !== null && !soundButtonFor(video) && video.muted === soundWithoutButton) {
     video.muted = !soundWithoutButton;
   }
+}
+
+/**
+ * A click on a reel we paused: Instagram, still believing it plays, answers with its own
+ * pause, which does nothing. Once its handler has run, play the reel, which Instagram
+ * follows. Only a click on the player's click-catcher counts (a button as big as the
+ * video), not on one of its small controls such as the speaker or a tag.
+ */
+function onPageClick(ev: MouseEvent): void {
+  const video = pausedByBar;
+  if (!video || ev.button !== 0 || !video.paused || !video.isConnected) return;
+  const target = ev.composedPath()[0];
+  if (!(target instanceof Element) || bar?.owns(target)) return;
+  if (!ownerOf(video).contains(target)) return;
+  const control = target.closest('a[href], button, [role="button"], input, textarea');
+  if (control && !isCatcher(control, video)) return;
+  setTimeout(() => {
+    if (pausedByBar === video && video.paused && video.isConnected) void video.play().catch(() => {});
+  }, AFTER_PAGE_CLICK_MS);
+}
+
+/** Instagram's full-size layer over a player, as opposed to a control on it. */
+function isCatcher(el: Element, video: HTMLVideoElement): boolean {
+  const a = el.getBoundingClientRect();
+  const b = video.getBoundingClientRect();
+  return a.width * a.height >= 0.5 * b.width * b.height;
 }
 
 function applySpeed(video: HTMLVideoElement): void {
@@ -268,7 +311,11 @@ function ownerOf(video: HTMLVideoElement): Element {
 
 /**
  * Instagram's own sound button for this player, if it has one: a button inside the
- * player, sitting on the video, named like a sound toggle, and not part of a link.
+ * player, sitting on the video, and named like a sound toggle. A button inside a link is
+ * a link to the track ("Original audio"), unless that link wraps the whole player: in the
+ * home feed every video sits inside a link that opens the reel, and refusing those left
+ * the feed with no button found, so the bar muted the video itself and Instagram, which
+ * still thought sound was off, muted it again on the next play, scrub or reel.
  */
 function soundButtonFor(video: HTMLVideoElement): HTMLElement | null {
   const owner = ownerOf(video);
@@ -276,7 +323,9 @@ function soundButtonFor(video: HTMLVideoElement): HTMLElement | null {
   for (const el of owner.querySelectorAll<HTMLElement>('[aria-label]')) {
     if (!isSoundLabel(el.getAttribute('aria-label'))) continue;
     const button = el.closest<HTMLElement>('button, [role="button"]');
-    if (!button || !owner.contains(button) || button.closest('a')) continue;
+    if (!button || !owner.contains(button)) continue;
+    const link = button.closest('a');
+    if (link && !link.contains(video)) continue;
     const b = button.getBoundingClientRect();
     if (b.width === 0 || !contains(r, b.left + b.width / 2, b.top + b.height / 2)) continue;
     return button;
@@ -284,18 +333,13 @@ function soundButtonFor(video: HTMLVideoElement): HTMLElement | null {
   return null;
 }
 
-/** Turn sound on or off the way Instagram would, so its icon and ours agree. */
+/**
+ * Our sound button, shown only on a player that has no speaker of Instagram's. Where
+ * Instagram has one, the bar leaves it in view and never touches `muted`: Instagram
+ * re-applies its own setting on every play, so only its own button can change it.
+ */
 function toggleSound(video: HTMLVideoElement): void {
   const before = video.muted;
-  const button = soundButtonFor(video);
-  if (button) {
-    button.click();
-    // A build whose button only reacts to pointer events: fall back to the element.
-    setTimeout(() => {
-      if (video.muted === before) video.muted = !before;
-    }, 120);
-    return;
-  }
   video.muted = !before;
   soundWithoutButton = before;
 }
@@ -342,28 +386,26 @@ function queueRetarget(): void {
   });
 }
 
-const clipCache = new WeakMap<HTMLVideoElement, { at: number; clips: Element[] }>();
-/** How long a list of clipping ancestors is trusted while the pointer moves. */
-const CLIP_CACHE_MS = 1_000;
-
-/** Every ancestor that clips its content, from the video up. */
+/**
+ * Every ancestor that clips its content, from the video up. Read fresh each time, never
+ * cached: Instagram moves a playing `<video>` element to a new parent (a feed reel opened
+ * full size keeps the same element), and a remembered list then cut the bar down to the
+ * old place in the feed, halfway up the new player.
+ */
 function clippingAncestors(video: HTMLVideoElement): Element[] {
-  const cached = clipCache.get(video);
-  if (cached && performance.now() - cached.at < CLIP_CACHE_MS) return cached.clips;
   const out: Element[] = [];
   for (let node = video.parentElement; node && node !== document.documentElement; node = node.parentElement) {
     const cs = getComputedStyle(node);
     if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') out.push(node);
   }
-  clipCache.set(video, { at: performance.now(), clips: out });
   return out;
 }
 
 /** The visible part of a player's picture, or null. */
-function seenBox(video: HTMLVideoElement, clips: readonly Element[]): Box | null {
+function seenBox(video: HTMLVideoElement): Box | null {
   const picture = pictureBox(boxOf(video.getBoundingClientRect()), video.videoWidth, video.videoHeight, getComputedStyle(video).objectFit);
   const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-  return visibleBox(picture, clips.map((c) => boxOf(c.getBoundingClientRect())), viewport);
+  return visibleBox(picture, clippingAncestors(video).map((c) => boxOf(c.getBoundingClientRect())), viewport);
 }
 
 /**
@@ -379,7 +421,7 @@ function videoUnderPointer(): HTMLVideoElement | null {
   for (const video of document.querySelectorAll('video')) {
     const raw = video.getBoundingClientRect();
     if (!contains(boxOf(raw), pointerX, pointerY)) continue;
-    const seen = seenBox(video, clippingAncestors(video));
+    const seen = seenBox(video);
     if (!bigEnough(seen) || !contains(seen, pointerX, pointerY)) continue;
     top ??= document.elementFromPoint(pointerX, pointerY);
     // On our own bar: it already sits on the right player.
@@ -562,13 +604,18 @@ const BAR_CSS = `
   position: fixed; left: 0; top: 0; z-index: ${BAR_Z_INDEX};
   display: flex; align-items: center; gap: 4px;
   box-sizing: border-box; height: ${BAR_HEIGHT}px; padding: 6px 8px 0;
-  background: linear-gradient(to top, rgba(0,0,0,.62), rgba(0,0,0,0));
   color: #fff; font: 500 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: .02em; touch-action: none; user-select: none; -webkit-user-select: none;
   opacity: 0; pointer-events: none; transition: opacity 140ms ease;
   will-change: transform, opacity;
 }
 .bar.shown { opacity: 1; pointer-events: auto; }
+/* The shade runs from the bar down to the player's edge, under Instagram's own buttons
+   when the bar sits above them, and never takes a click. */
+.shade {
+  position: absolute; left: 0; right: 0; top: 0; height: ${BAR_HEIGHT}px; z-index: -1;
+  background: linear-gradient(to top, rgba(0,0,0,.6), rgba(0,0,0,0)); pointer-events: none;
+}
 button {
   all: unset; display: flex; align-items: center; justify-content: center; flex: none;
   min-width: 28px; height: 28px; border-radius: 7px; color: #fff; cursor: pointer;
@@ -619,9 +666,9 @@ class ControlBar {
   private readonly fill = document.createElement('div');
   private readonly knob = document.createElement('div');
   private readonly toast = document.createElement('div');
+  private readonly shade = document.createElement('div');
 
   private video: HTMLVideoElement | null = null;
-  private clips: Element[] = [];
   private shown = false;
   private dragging = false;
   /** Where the pointer is on the track while dragging, 0–1. Painted instead of the playhead. */
@@ -638,6 +685,8 @@ class ControlBar {
   private shownTime = '';
   private shownWidth = -1;
   private shownActive: boolean | null = null;
+  private shownOwnSound: boolean | null = null;
+  private shownShade = -1;
 
   constructor() {
     this.host.setAttribute('data-saved-index', 'video-controls');
@@ -652,6 +701,7 @@ class ControlBar {
     this.fill.className = 'fill';
     this.knob.className = 'knob';
     this.toast.className = 'toast';
+    this.shade.className = 'shade';
     this.toast.setAttribute('role', 'status');
 
     const buttons: [HTMLButtonElement, string, string][] = [
@@ -672,6 +722,7 @@ class ControlBar {
     this.track.append(this.fill, this.knob);
     this.hit.append(this.track);
     this.root.append(
+      this.shade,
       this.playBtn,
       ...(FRAME_TOOLS ? [this.prevBtn, this.nextBtn] : []),
       this.time,
@@ -704,7 +755,12 @@ class ControlBar {
     this.playBtn.addEventListener('click', () => {
       const video = this.video;
       if (!video) return;
-      void (video.paused ? video.play().catch(() => {}) : video.pause());
+      if (video.paused) {
+        void video.play().catch(() => {});
+      } else {
+        video.pause();
+        pausedByBar = video;
+      }
       this.paint();
     });
     this.prevBtn.addEventListener('click', () => this.video && stepFrame(this.video, -1));
@@ -741,10 +797,9 @@ class ControlBar {
     if (this.video !== video) {
       if (this.video) unwatchFrames(this.video);
       this.video = video;
-      this.clips = clippingAncestors(video);
       applySpeed(video);
       watchFrames(video);
-      this.shownPaused = this.shownMuted = null;
+      this.shownPaused = this.shownMuted = this.shownOwnSound = null;
       this.shownTime = '';
       this.shownSpeed = 0;
     }
@@ -769,7 +824,6 @@ class ControlBar {
     this.raf = 0;
     if (this.video) unwatchFrames(this.video);
     this.video = null;
-    this.clips = [];
     // A hidden bar never gets its pointerleave; without this, isBusy() would stay true.
     this.hovering = false;
     this.show(false);
@@ -826,11 +880,25 @@ class ControlBar {
     const video = this.video;
     if (!video || !video.isConnected) return this.hide();
 
-    const seen = seenBox(video, this.clips);
+    const seen = seenBox(video);
     if (!bigEnough(seen)) return this.hide();
 
-    const place = barBox(seen, BAR_HEIGHT);
+    // Instagram's own buttons along the bottom (its speaker, the tagged-people icon) stay
+    // in view and clickable: the bar sits just above that row. With Instagram's speaker
+    // right there, the bar has no sound button of its own.
+    const igSound = soundButtonFor(video);
+    const floor = igSound ? igSound.getBoundingClientRect().top - SOUND_ROW_GAP : null;
+    const place = barBox(seen, BAR_HEIGHT, floor);
+    if (this.shownOwnSound !== !igSound) {
+      this.shownOwnSound = !igSound;
+      this.muteBtn.style.display = igSound ? 'none' : '';
+    }
     this.root.style.transform = `translate3d(${place.left}px, ${place.top}px, 0)`;
+    const shade = Math.round(seen.bottom - place.top);
+    if (this.shownShade !== shade) {
+      this.shownShade = shade;
+      this.shade.style.height = `${shade}px`;
+    }
     if (this.shownWidth !== place.width) {
       this.shownWidth = place.width;
       this.root.style.width = `${place.width}px`;

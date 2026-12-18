@@ -77,9 +77,16 @@ export function bigEnough(b: Box | null): b is Box {
   return b !== null && width(b) >= MIN_PLAYER_PX && height(b) >= MIN_PLAYER_PX;
 }
 
-/** The bar spans the bottom of what is visible of the player, so it never floats off it. */
-export function barBox(visible: Box, barHeight: number): { left: number; top: number; width: number } {
-  return { left: visible.left, top: visible.bottom - barHeight, width: width(visible) };
+/**
+ * The bar spans the bottom of what is visible of the player, so it never floats off it.
+ * With a `floor` (the top of Instagram's own row of buttons at the bottom of the player:
+ * its speaker, the tagged-people icon) it sits just above that row instead, so those
+ * stay visible and clickable. A floor too high up to leave room is ignored.
+ */
+export function barBox(visible: Box, barHeight: number, floor?: number | null): { left: number; top: number; width: number } {
+  let bottom = visible.bottom;
+  if (floor != null && floor < bottom && floor - barHeight >= visible.top + height(visible) / 2) bottom = floor;
+  return { left: visible.left, top: bottom - barHeight, width: width(visible) };
 }
 
 /** Playback speeds the speed button steps through, in order, wrapping round. */

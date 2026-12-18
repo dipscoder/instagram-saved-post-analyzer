@@ -247,7 +247,7 @@ extension/public/
 
 extension/tools/
   make-icons.mjs           regenerates the icons (npm run icons -w extension)
-  verify.ts                351 regression checks across the critical flows
+  verify.ts                353 regression checks across the critical flows
 
 design/                    the source design docs this was built from
 
@@ -266,7 +266,7 @@ CLAUDE.md                  compact coding-agent orientation
 | `npm run build` | production bundle into `extension/dist/` |
 | `npm run watch` | rebuild on save |
 | `npm run typecheck` | `tsc` across every workspace |
-| `npm run verify` | run 351 pure-function regression checks |
+| `npm run verify` | run 353 pure-function regression checks |
 | `npm run icons -w extension` | regenerate `extension/public/icons/*.png` |
 
 ## Permissions, and why
@@ -294,9 +294,10 @@ rebuild. The extractor downstream is shape-driven and won't need touching.
 **A post couldn't be organised.** The web app says so on the post and in the Organise bar, and keeps the
 reason. Press Try again; the real error text is in Supabase → Edge Functions → `sort` → Logs.
 
-**Sound on the video bar.** The bar's speaker presses Instagram's own, so both always
-agree and the next reel keeps the sound you chose. Each fresh page load still starts muted
-until your first click: that is the browser's rule for autoplay, not ours.
+**Sound on the video bar.** Use Instagram's own speaker, just below the bar: the bar
+leaves it in view and never changes the sound itself, so scrubbing, pausing and the next
+reel keep the sound you chose. Each fresh page load still starts muted until your first
+click: that is the browser's rule for autoplay, not ours.
 
 **Only a handful of posts show up.** That is capture working as designed — see *How
 indexing actually works* above. Press **Find new posts** and leave the tab open.
